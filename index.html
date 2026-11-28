@@ -86,6 +86,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
 .md .x{position:absolute;top:10px;right:10px;width:44px;height:44px;border:0;background:var(--bg);border-radius:50%;font-size:22px;cursor:pointer}
 .busy{position:fixed;inset:0;background:#fff9;display:none;align-items:center;justify-content:center;z-index:40;font-size:20px;font-weight:600}
 .busy.on{display:flex}
+.sync{position:fixed;top:10px;right:12px;z-index:30;background:#111c;color:#fff;font-size:13px;padding:4px 12px;border-radius:99px;display:none}.sync.on{display:block}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(140px);background:#111d;color:#fff;padding:12px 20px;border-radius:12px;transition:transform .3s;z-index:50;max-width:92vw}
 .toast.on{transform:translateX(-50%) translateY(0)}.toast.err{background:#b91c1cee}
 .warn{padding:14px;border-radius:12px;background:var(--orgS);color:var(--org);margin-bottom:16px}
@@ -123,13 +124,14 @@ td.r,th.r{text-align:right;white-space:nowrap}
 </div>
 <div class="ov" id="ov"><div class="md"><button class="x" id="mx" aria-label="ปิด">×</button><div id="mc"></div></div></div>
 <div class="busy" id="busy">กำลังบันทึก…</div>
+<div class="sync" id="sync">กำลังอัปเดต…</div>
 <div class="toast" id="toast"></div>
 <div id="printArea"></div>
 <script>
 {
 // ====== ตั้งค่า: ใส่ URL ของ GAS Web App (ลงท้าย /exec) ======
 const API_URL = 'https://script.google.com/macros/s/AKfycbwSoOarqd_6tC0j7wqdwhel3s7TSF1lsbFhyjRKIZBjL_Y5FHX-Ri0E-KVkrA1xHgzS/exec';
-const VERSION = 'v0.7.1';
+const VERSION = 'v0.8';
 // ============================================================
 
 const CATS=[['ไฟฟ้า','<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>'],['ประปา / น้ำรั่ว','<path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z"/>'],['แอร์ / พัดลม','<rect x="3" y="4" width="18" height="8" rx="2"/><path d="M7 16v3M12 16v4M17 16v3"/>'],['ประตู / หน้าต่าง','<rect x="6" y="3" width="12" height="18" rx="1"/><circle cx="15" cy="12" r="1"/>'],['โต๊ะ / เก้าอี้ / เตียง','<path d="M7 3v9h10V3M5 12h14v3H5zM7 15v6M17 15v6"/>'],['อุปกรณ์สำนักงาน','<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'],['อื่น ๆ','<circle cx="6" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="18" cy="12" r="1.5"/>']];
@@ -147,20 +149,33 @@ const uLabel=u=>{const i=S.meta&&S.meta.unitInfo.find(x=>x.unit===u);return i&&i
 const uOpts=sel=>S.meta.units.map(u=>`<option value="${esc(u)}" ${u===sel?'selected':''}>${esc(uLabel(u))}</option>`).join('');
 const areasOf=u=>S.meta?[...new Set(S.meta.areas.filter(a=>a.unit===u).map(a=>a.area))]:[];
 const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}}};
-const S={meta:null,token:store.get('rd_token'),user:JSON.parse(store.get('rd_user')||'null'),page:'report',
+const S={c:{},queue:null,tk:{},meta:null,token:store.get('rd_token'),user:JSON.parse(store.get('rd_user')||'null'),page:'report',
  rep:{mode:'code',pick:null,cat:'',unit:store.get('rd_unit')||'',reporter:store.get('rd_name')||'',tel:store.get('rd_tel')||''},unit:store.get('rd_unit')||''};
 
 function toast(m,err){const e=$('toast');e.textContent=m;e.className='toast on'+(err?' err':'');clearTimeout(e._t);e._t=setTimeout(()=>e.className='toast',err?5000:3200)}
 async function api(action,payload={},opt={}){
  if(API_URL.startsWith('PASTE'))throw new Error('ยังไม่ได้ตั้ง API_URL');
- if(opt.busy!==false)$('busy').classList.add('on');
+ if(opt.busy!==false)$('busy').classList.add('on');else{S.bg=(S.bg||0)+1;$('sync').classList.add('on')}
  try{const r=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action,token:S.token,...payload})});
   const j=await r.json();
   if(!j.ok){if(j.auth===false){logout(true)}throw new Error(j.error||'เกิดข้อผิดพลาด')}
   return j.data}
- finally{$('busy').classList.remove('on')}}
+ finally{$('busy').classList.remove('on');if(opt.busy===false&&!--S.bg)$('sync').classList.remove('on')}}
 const run=async(fn)=>{try{return await fn()}catch(e){toast(e.message,true)}};
-function logout(silent){S.token=null;S.user=null;store.set('rd_token',null);store.set('rd_user',null);if(!silent)toast('ออกจากระบบแล้ว');renderShell();if(ACCESS[S.page])go('report')}
+const lc={k:k=>'rd_c_'+(k==='meta'?'':(S.user?S.user.username:'_')+'_')+k,get(k){try{return JSON.parse(store.get(lc.k(k))||'null')}catch(e){return null}},set(k,v){try{store.set(lc.k(k),JSON.stringify(v))}catch(e){}}};
+// แสดงข้อมูลที่จำไว้ทันที แล้วดึงของใหม่เบื้องหลัง (ถ้าผู้ใช้กำลังพิมพ์อยู่ จะไม่วาดทับ)
+function swr(key,action,payload,render){const pg=S.page,c=S.c[key]||lc.get(key);if(c)render(c,true);
+ api(action,payload,{busy:false}).then(d=>{S.c[key]=d;lc.set(key,d);if(S.page!==pg)return;const ae=document.activeElement;if(c&&ae&&$('main').contains(ae)&&/INPUT|TEXTAREA|SELECT/.test(ae.tagName))return;render(d,false)}).catch(e=>{if(!c)toast(e.message,true)})}
+function setQueue(l){S.queue=l;S.qAt=Date.now();S.tk={};l.forEach(t=>S.tk[t.id]=t);S.qn=l.length;lc.set('queue',l);renderShell()}
+function cachedQueue(){const l=lc.get('queue');if(l){S.queue=l;S.tk={};l.forEach(t=>S.tk[t.id]=t);S.qn=l.length}}
+let qTimer=null;
+function refreshQueue(delay=400){if(!S.user)return;clearTimeout(qTimer);qTimer=setTimeout(()=>api('queue',{},{busy:false}).then(l=>{setQueue(l);if(S.page==='queue')drawQueue()}).catch(()=>{}),delay)}
+// บันทึกแบบไม่ต้องรอ: ปิดหน้าต่าง เอาใบออกจากรายการทันที แล้วส่งข้อมูลเบื้องหลัง
+function quick(t,action,payload,msg){closeMd();if(S.queue){setQueue(S.queue.filter(x=>x.id!==t.id));if(S.page==='queue')drawQueue()}
+ toast(msg||'บันทึกแล้ว');S.c={};
+ api(action,{id:t.id,...payload},{busy:false}).then(d=>{toast(`${t.id}: ${d.stepName}`);refreshQueue(0);if(S.page!=='queue'&&S.page!=='report')R[S.page]()})
+  .catch(e=>{toast('บันทึกไม่สำเร็จ: '+e.message,true);refreshQueue(0)})}
+function logout(silent){S.token=null;S.user=null;S.queue=null;S.tk={};S.c={};S.qAt=0;store.set('rd_token',null);store.set('rd_user',null);if(!silent)toast('ออกจากระบบแล้ว');renderShell();if(ACCESS[S.page])go('report')}
 
 const can=p=>{const a=ACCESS[p];if(!a)return true;if(!S.user)return false;return a==='*'||a.includes(S.user.role)};
 function renderShell(){
@@ -183,7 +198,7 @@ function loginMd(after){openMd(`<h2 style="margin-top:0">เข้าสู่�
  <label class="f" for="ln">PIN 4 หลัก</label><input type="password" id="ln" inputmode="numeric" maxlength="4">
  <div style="margin-top:16px"><button class="btn big" id="lok">เข้าสู่ระบบ</button></div><p class="note">ลืมรหัส ติดต่อผู้ดูแลระบบ · เครื่องนี้จะจำไว้ 7 วัน</p>`);
  $('mc').onclick=e=>{if(e.target.id!=='lok')return;run(async()=>{const d=await api('login',{username:$('lu').value,password:$('lp').value,pin:$('ln').value});
-  S.token=d.token;S.user=d.user;store.set('rd_token',d.token);store.set('rd_user',JSON.stringify(d.user));closeMd();toast('สวัสดี '+d.user.name);
+  S.token=d.token;S.user=d.user;store.set('rd_token',d.token);store.set('rd_user',JSON.stringify(d.user));closeMd();toast('สวัสดี '+d.user.name);cachedQueue();refreshQueue(0);
   if(after)after();else go('queue')})}}
 
 // ---------- ส่วนแสดงใบงาน ----------
@@ -198,6 +213,7 @@ async function openTicket(id){
   if(!t){toast('ไม่พบเลขงาน '+id,true);return}
   openMd(`<h2 style="margin-top:0">${esc(t.id)} · ${esc(t.what)}</h2><p class="mute">${esc(t.unit)} · ${esc(t.room)}</p>${stepBar(t)}<p>ตอนนี้: <b>${esc(t.stepName)}</b></p><button class="btn big" id="lgn">เข้าสู่ระบบเพื่อดำเนินการ</button>`);
   $('mc').onclick=e=>{if(e.target.id==='lgn')loginMd(()=>{renderShell();openTicket(id)})};return}
+ if(S.tk[id]&&S.tk[id].can){ticketMd(S.tk[id]);return}
  const t=await run(()=>api('ticket',{id}));if(!t)return;ticketMd(t)}
 
 function ticketMd(t){const s=t.step,act=t.can.includes('act'),rcv=t.can.includes('receive');
@@ -222,16 +238,16 @@ function ticketMd(t){const s=t.step,act=t.can.includes('act'),rcv=t.can.includes
  ${t.budgetNote?`<p class="mute">แผนเงินบำรุง: ${esc(t.budgetNote)}</p>`:''}${t.actual?`<p class="mute">จ่ายจริง: <b>${baht(t.actual)}</b></p>`:''}
  <div style="margin:16px 0">${A}</div>${extra.length?`<div style="display:flex;flex-wrap:wrap;gap:8px">${extra.join('')}</div>`:''}
  <h3>ประวัติ</h3><table class="hist">${t.history.map(h=>`<tr><td style="white-space:nowrap">${fdt(h.at)}</td><td>${esc(h.stepName)}</td><td>${esc(h.by)}${h.note?'<br><span class="mute">'+esc(h.note)+'</span>':''}</td></tr>`).join('')}</table>`);
- const after=d=>{closeMd();toast(`${t.id}: ${d.stepName}`);refreshQueueCount();R[S.page]()};
+ const after=d=>{closeMd();toast(`${t.id}: ${d.stepName}`);refreshQueue(0);R[S.page]()};
  if($('actl')){drawActs(t);$('mc').oninput=e=>{if(e.target.id==='actq')drawActs(t)};
   $('actall').onchange=async e=>{if(e.target.checked&&!S._all){const l=await run(()=>api('acts',{all:true}));if(!l){e.target.checked=false;return}S._all=l}drawActs(t)}}
  $('mc').onclick=e=>{const g=x=>e.target.closest(x);let b;
   if(b=g('[data-m]')){({A:formA,B:formB,D:formD})[b.dataset.m](t);return}
-  if(b=g('[data-adv]')){b.disabled=true;run(async()=>after(await api('advance',{id:t.id,decision:b.dataset.adv==='in'?'in':undefined})));setTimeout(()=>b.disabled=false,1500);return}
+  if(b=g('[data-adv]')){quick(t,'advance',{});return}
   if(e.target.id==='pout'){$('poutf').innerHTML=`<label class="f" for="psrc">แหล่งเงิน / เหตุผล</label><input type="text" id="psrc" placeholder="เช่น เงินบำรุงส่วนกลาง กรณีเร่งด่วน"><div style="margin-top:10px"><button class="btn" id="pok">ยืนยัน ส่งพัสดุ</button></div>`;return}
-  if(e.target.id==='ain'){const r=document.querySelector('input[name=act]:checked');if(!r){toast('เลือกกิจกรรมก่อน',true);return}run(async()=>after(await api('advance',{id:t.id,decision:'in',actCode:r.value})));return}
-  if(e.target.id==='a7'){run(async()=>after(await api('advance',{id:t.id,actual:$('actv').value,paidDate:$('paid').value})));return}
-  if(e.target.id==='pok'){run(async()=>after(await api('advance',{id:t.id,decision:'out',note:$('psrc').value})));return}
+  if(e.target.id==='ain'){const r=document.querySelector('input[name=act]:checked');if(!r){toast('เลือกกิจกรรมก่อน',true);return}quick(t,'advance',{decision:'in',actCode:r.value},'ตัดงบ '+r.value+' แล้ว');return}
+  if(e.target.id==='a7'){if(!(Number($('actv').value)>0)){toast('ใส่ยอดจ่ายจริง',true);return}quick(t,'advance',{actual:$('actv').value,paidDate:$('paid').value});return}
+  if(e.target.id==='pok'){if(!$('psrc').value.trim()){toast('ระบุแหล่งเงิน/เหตุผล',true);return}quick(t,'advance',{decision:'out',note:$('psrc').value});return}
   if(e.target.id==='prt'){printPaper(t);return}};
  const pdf=$('pdf');if(pdf)pdf.onchange=()=>{const f=pdf.files[0];if(!f)return;if(f.size>5e6){toast('ไฟล์ใหญ่เกิน 5 MB',true);return}
   const r=new FileReader();r.onload=()=>run(async()=>{await api('attachPdf',{id:t.id,file:r.result});toast('แนบ PDF แล้ว');openTicket(t.id)});r.readAsDataURL(f)};
@@ -248,13 +264,13 @@ function drawActs(t){const all=$('actall').checked,q=($('actq').value||'').trim(
   ||`<p class="mute">${list.length?'ไม่พบกิจกรรมที่ค้นหา':'หน่วยงานนี้ไม่มีกิจกรรมในแผน — ติ๊ก "แสดงทุกหน่วยงาน" (เช่น งบซ่อมกลาง) หรือเลือกนอกแผน'}</p>`}
 
 // ---------- ฟอร์มช่าง ----------
-async function formA(t){const sp=await run(()=>api('spares'));if(!sp)return;const pick={};
+async function formA(t){const sp=S.c.stock||await run(()=>api('spares'));if(!sp)return;S.c.stock=sp;const pick={};
  openMd(`<h2 style="margin-top:0">ซ่อมเสร็จ · ${esc(t.id)}</h2><p class="mute">ใช้อะไหล่อะไรบ้าง (กด + ถ้าใช้ · ไม่ใช้ก็กดบันทึกได้เลย)</p>
  ${sp.list.map((s,i)=>`<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)"><span>${esc(s.name)} <span class="mute">เหลือ ${esc(s.qty)} ${esc(s.unit)}</span></span><span class="qty"><button data-q="${i}" data-d="-1" aria-label="ลด">−</button><b id="q${i}">0</b><button data-q="${i}" data-d="1" aria-label="เพิ่ม">+</button></span></div>`).join('')}
  <label class="f" for="fxr">ทำอะไรไป</label><input type="text" id="fxr" placeholder="เช่น เปลี่ยนซีลก๊อก">
  <div style="margin-top:16px"><button class="btn big ok" id="okA">บันทึก ซ่อมเสร็จ</button></div>`);
  $('mc').onclick=e=>{const b=e.target.closest('[data-q]');if(b){const i=+b.dataset.q;pick[i]=Math.max(0,Math.min(Number(sp.list[i].qty),(pick[i]||0)+ +b.dataset.d));$('q'+i).textContent=pick[i];return}
-  if(e.target.id==='okA')run(async()=>{await api('techResult',{id:t.id,mode:'A',result:$('fxr').value,spares:Object.entries(pick).filter(([,q])=>q>0).map(([i,q])=>({name:sp.list[i].name,qty:q}))});closeMd();toast(t.id+' ซ่อมเสร็จ');refreshQueueCount();R[S.page]()})}}
+  if(e.target.id==='okA')quick(t,'techResult',{mode:'A',result:$('fxr').value,spares:Object.entries(pick).filter(([,q])=>q>0).map(([i,q])=>({name:sp.list[i].name,qty:q}))},t.id+' ซ่อมเสร็จ')}}
 function formB(t){const rows=[{name:'',qty:1,price:''}];let kind='ซื้อ';
  const tot=()=>baht(rows.reduce((a,r)=>a+(+r.qty||0)*(+r.price||0),0));
  const draw=()=>{$('its').innerHTML=rows.map((r,i)=>`<div class="itm"><input type="text" data-i="${i}" data-k="name" placeholder="รายการ" value="${esc(r.name)}"><input type="number" data-i="${i}" data-k="qty" min="1" value="${esc(r.qty)}" aria-label="จำนวน"><input class="p" type="number" data-i="${i}" data-k="price" placeholder="ราคา/หน่วย" value="${esc(r.price)}"><button data-del="${i}" aria-label="ลบ">×</button></div>`).join('');$('tot').textContent=tot()};
@@ -269,9 +285,9 @@ function formB(t){const rows=[{name:'',qty:1,price:''}];let kind='ซื้อ';
  $('mc').onclick=e=>{const k=e.target.closest('[data-k2]');if(k){kind=k.dataset.k2;document.querySelectorAll('[data-k2]').forEach(b=>b.classList.toggle('on',b===k));return}
   if(e.target.id==='addr'){rows.push({name:'',qty:1,price:''});draw();return}
   const d=e.target.closest('[data-del]');if(d&&rows.length>1){rows.splice(+d.dataset.del,1);draw();return}
-  if(e.target.id==='okB')run(async()=>{await api('techResult',{id:t.id,mode:'B',kind,result:$('tres').value,urgent:$('u79').checked,items:rows});closeMd();toast(t.id+' ส่งงานยุทธศาสตร์แล้ว');refreshQueueCount();R[S.page]()})}}
+  if(e.target.id==='okB'){if(!rows.some(r=>String(r.name).trim())){toast('ใส่รายการอย่างน้อย 1 รายการ',true);return}quick(t,'techResult',{mode:'B',kind,result:$('tres').value,urgent:$('u79').checked,items:rows},t.id+' ส่งงานยุทธศาสตร์แล้ว')}}}
 function formD(t){openMd(`<h2 style="margin-top:0">ซ่อมไม่คุ้ม · ${esc(t.id)}</h2><label class="f" for="dr">เหตุผล</label><textarea id="dr" placeholder="เช่น อายุใช้งาน 12 ปี ค่าซ่อมเกินครึ่งราคาเครื่องใหม่"></textarea><p class="mute">ระบบแจ้งพ่อบ้านและ ผอ. เพื่อเข้ากระบวนการจำหน่าย หรือขอซื้อทดแทนในแผน</p><button class="btn big org" id="okD">บันทึก</button>`);
- $('mc').onclick=e=>{if(e.target.id==='okD'){if(!$('dr').value.trim()){toast('ใส่เหตุผล',true);return}run(async()=>{await api('techResult',{id:t.id,mode:'D',result:$('dr').value});closeMd();toast('บันทึกแล้ว');refreshQueueCount();R[S.page]()})}}}
+ $('mc').onclick=e=>{if(e.target.id==='okD'){if(!$('dr').value.trim()){toast('ใส่เหตุผล',true);return}quick(t,'techResult',{mode:'D',result:$('dr').value})}}}
 
 // ---------- พิมพ์ ----------
 const selfUrl=()=>location.origin+location.pathname;
@@ -330,31 +346,30 @@ async function submit(){saveRep();const r=S.rep;let p;
  $('mc').onclick=e=>{if(e.target.id==='okS'){closeMd();go('unit')}}}
 R.unit=async()=>{const units=S.meta.units;
  main(`<h1>งานของหน่วยงาน</h1><p class="sub">ดูว่าแต่ละใบอยู่ที่ใคร ค้างกี่วัน ไม่ต้องโทรถาม</p><select id="us" style="max-width:340px;margin-bottom:14px"><option value="">เลือกหน่วยงาน</option>${uOpts(S.unit)}</select><div class="gap" id="ul"></div>`);
- if(!S.unit)return;const l=await run(()=>api('unitList',{unit:S.unit},{busy:false}));if(!l||S.page!=='unit')return;
- l.sort((a,b)=>a.done-b.done);S._ul=l;drawUnit()};
+ if(!S.unit)return;swr('unit:'+S.unit,'unitList',{unit:S.unit},l=>{l.sort((a,b)=>a.done-b.done);S._ul=l;drawUnit()})};
 function drawUnit(){const l=S._ul||[],ar=[...new Set(l.map(t=>t.area))];if(S.uarea&&!ar.includes(S.uarea))S.uarea='';
  const x=l.filter(t=>!S.uarea||t.area===S.uarea),open=a=>l.filter(t=>(!a||t.area===a)&&!t.done).length;
  $('ul').innerHTML=(ar.length>1?`<div style="display:flex;flex-wrap:wrap;gap:8px">${['',...ar].map(a=>`<button class="tab ${a===(S.uarea||'')?'on':''}" data-area="${esc(a)}" style="min-height:44px;padding:8px 14px">${esc(a||'ทุกพื้นที่')} <span class="pill ${open(a)?'o':''}">${open(a)} ค้าง</span></button>`).join('')}</div>`:'')
   +(x.map(card).join('')||'<div class="card empty">ยังไม่มีงานแจ้งซ่อม</div>')}
 R.queue=async()=>{main(`<h1>งานของฉัน</h1><p class="sub">ใบที่รอคุณกด — แตะการ์ดเพื่อดำเนินการ</p><div id="ql"><p class="mute">กำลังโหลด…</p></div>`);
- const l=await run(()=>api('queue',{},{busy:false}));if(!l||S.page!=='queue')return;S.qn=l.length;renderShell();
- l.sort((a,b)=>(b.urgent-a.urgent)||new Date(a.stepAt)-new Date(b.stepAt));
+ if(!S.queue)cachedQueue();if(S.queue)drawQueue();
+ if(!S.booting&&(!S.qAt||Date.now()-S.qAt>15000))refreshQueue(0)};
+function drawQueue(){if(!$('ql'))return;const l=(S.queue||[]).slice().sort((a,b)=>(b.urgent-a.urgent)||new Date(a.stepAt)-new Date(b.stepAt));
  const g={};l.forEach(t=>(g[t.stepName]=g[t.stepName]||[]).push(t));
- $('ql').innerHTML=Object.keys(g).map(k=>`<h2>${esc(k)} (${g[k].length})</h2><div class="gap">${g[k].map(card).join('')}</div>`).join('')||'<div class="card empty">ไม่มีงานรอคุณ</div>'};
+ $('ql').innerHTML=Object.keys(g).map(k=>`<h2>${esc(k)} (${g[k].length})</h2><div class="gap">${g[k].map(card).join('')}</div>`).join('')||'<div class="card empty">ไม่มีงานรอคุณ</div>'}
 R.docs=async()=>{main(`<h1>สแกนเอกสาร</h1><p class="sub">เซ็นเสร็จ → สแกน QR มุมกระดาษด้วยกล้องมือถือ → กดปุ่มเดียว · หรือพิมพ์เลขงานตรงนี้</p>
  <div class="card"><label class="f" for="sc" style="margin-top:0">เลขงาน</label><div style="display:flex;gap:8px"><input type="text" id="sc" placeholder="RQ69-0001" autocapitalize="characters"><button class="btn" id="scb">เปิด</button></div></div><div id="dl"><p class="mute">กำลังโหลด…</p></div>`);
- const l=await run(()=>api('openAll',{},{busy:false}));if(!l||S.page!=='docs')return;
- const ds=S.meta.docSteps;$('dl').innerHTML=ds.map(s=>{const x=l.filter(t=>t.track==='B'&&t.step===s);return `<h2>${esc(S.meta.steps.B[s])} (${x.length})</h2><div class="gap">${x.map(card).join('')||'<div class="card empty">ไม่มีเอกสารค้าง</div>'}</div>`}).join('')};
+ swr('docs','openAll',{},l=>{const ds=S.meta.docSteps;$('dl').innerHTML=ds.map(s=>{const x=l.filter(t=>t.track==='B'&&t.step===s);return `<h2>${esc(S.meta.steps.B[s])} (${x.length})</h2><div class="gap">${x.map(card).join('')||'<div class="card empty">ไม่มีเอกสารค้าง</div>'}</div>`}).join('')})};
 R.stock=async()=>{main(`<h1>อะไหล่สำรองของงานช่าง</h1><p class="sub">เบิกจากคลังพัสดุมาเก็บไว้ล่วงหน้า ช่างเปลี่ยนได้ทันที ระบบตัดสต็อกให้</p><div id="sl"><p class="mute">กำลังโหลด…</p></div>`);
- const d=await run(()=>api('spares',{},{busy:false}));if(!d||S.page!=='stock')return;const low=d.list.filter(s=>Number(s.qty)<Number(s.min));
+swr('stock','spares',{},d=>{const low=d.list.filter(s=>Number(s.qty)<Number(s.min));
  $('sl').innerHTML=`<div class="card scroll"><table><tr><th>รายการ</th><th class="r">คงเหลือ</th><th class="r">ขั้นต่ำ</th><th>สถานะ</th></tr>${d.list.map(s=>`<tr><td>${esc(s.name)}</td><td class="r">${esc(s.qty)} ${esc(s.unit)}</td><td class="r">${esc(s.min)}</td><td>${Number(s.qty)<Number(s.min)?'<span class="pill o">ต้องเติม</span>':'<span class="pill g">พอ</span>'}</td></tr>`).join('')}</table>
  ${low.length?`<p class="mute">ต้องเบิกเติม: ${low.map(s=>esc(s.name)+' '+(s.min-s.qty)+' '+esc(s.unit)).join(', ')}</p>`:''}</div>
  <h2>รับของเข้าสต็อก (หลังเบิกจากคลังพัสดุ)</h2><div class="card"><div class="grid2"><div><label class="f" for="rn" style="margin-top:0">รายการ</label><input type="text" id="rn" list="rnl" placeholder="เลือกหรือพิมพ์ชื่อใหม่"><datalist id="rnl">${d.list.map(s=>`<option value="${esc(s.name)}">`).join('')}</datalist></div><div><label class="f" for="rq" style="margin-top:0">จำนวนที่รับ</label><input type="number" id="rq" min="1"></div><div><label class="f" for="rm" style="margin-top:0">ขั้นต่ำ (ถ้าจะเปลี่ยน)</label><input type="number" id="rm" min="0"></div><div><label class="f" for="ru" style="margin-top:0">หน่วยนับ (รายการใหม่)</label><input type="text" id="ru"></div></div><div style="margin-top:12px"><button class="btn" id="rok">บันทึกรับเข้า</button></div></div>
  <h2>ใช้อะไหล่ไปแล้ว ยังไม่ได้รายงาน ผอ. (${d.use.length})</h2><div class="card scroll"><table><tr><th>วันที่</th><th>เลขงาน</th><th>รายการ</th><th class="r">จำนวน</th><th>โดย</th></tr>${d.use.map(u=>`<tr><td>${fd(u.at)}</td><td>${esc(u.ticketId)}</td><td>${esc(u.name)}</td><td class="r">${esc(u.qty)}</td><td>${esc(u.by)}</td></tr>`).join('')||'<tr><td colspan="5" class="mute">ไม่มี</td></tr>'}</table>
  ${d.use.length?`<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn ghost" id="pu">พิมพ์ใบสรุปเสนอ ผอ.</button><button class="btn ghost" id="mr">ส่ง ผอ. แล้ว (ล้างรายการ)</button></div>`:''}</div>`;
- S._use=d.use};
+ S._use=d.use})};
 R.dash=async()=>{main(`<h1>Dashboard</h1><div id="dd"><p class="mute">กำลังโหลด…</p></div>`);
- const d=await run(()=>api('dash',{},{busy:false}));if(!d||S.page!=='dash')return;
+ swr('dash','dash',{},d=>{
  const worst=d.byStep.slice().sort((a,b)=>b.avg/b.sla-a.avg/a.sla)[0],mx=Math.max(1,...d.byStep.map(b=>b.avg));
  main(`<h1>${d.late.length?`งานค้างเกินกำหนด ${d.late.length} ใบ — คอขวดอยู่ที่${esc(worst.name)}`:'ไม่มีงานค้างเกินกำหนด'}</h1><p class="sub">ข้อมูลจริงจากระบบ ณ ${fdt(Date.now())}</p>
  <div class="kpis"><div class="card kpi"><b>${d.open}</b><span>งานเปิดอยู่</span></div><div class="card kpi"><b style="color:var(--org)">${d.late.length}</b><span>เกินกำหนด</span></div><div class="card kpi"><b>${d.doneMonth}</b><span>เสร็จเดือนนี้</span></div><div class="card kpi"><b>${d.avgA==null?'–':d.avgA.toFixed(1)}</b><span>วันเฉลี่ย งานใช้อะไหล่สำรอง</span></div></div>
@@ -362,7 +377,7 @@ R.dash=async()=>{main(`<h1>Dashboard</h1><div id="dd"><p class="mute">กำล�
  ${d.lowSpares.length?`<h2>อะไหล่ต่ำกว่าขั้นต่ำ</h2><div class="card">${d.lowSpares.map(s=>`${esc(s.name)} เหลือ ${esc(s.qty)}`).join(' · ')}</div>`:''}
  <h2>แจ้งซ่อมรายพื้นที่ ปีงบ ${d.fy}</h2><div class="card scroll"><table class="stack"><tr><th>หน่วยงาน</th><th>พื้นที่</th><th class="r">แจ้งทั้งหมด</th><th class="r">ค้าง</th><th class="r">เกินกำหนด</th><th>เสียบ่อยสุด</th></tr>
  ${d.byArea.map(a=>`<tr><td>${esc(a.unitCode||a.unit)}</td><td><b>${esc(a.area)}</b></td><td class="r">${a.total}</td><td class="r">${a.open}</td><td class="r" style="${a.late?'color:var(--org);font-weight:600':''}">${a.late}</td><td>${esc(a.topCat)} (${a.topCatN})</td></tr>`).join('')||'<tr><td colspan="6" class="mute">ยังไม่มีข้อมูล</td></tr>'}</table></div>
- <h2>ใบที่เกินกำหนด</h2><div class="gap">${d.late.map(card).join('')||'<div class="card empty">ไม่มี</div>'}</div>`)};
+ <h2>ใบที่เกินกำหนด</h2><div class="gap">${d.late.map(card).join('')||'<div class="card empty">ไม่มี</div>'}</div>`)})};
 R.budget=async()=>{const fyNow=S.meta.planFY||S.meta.fy,mNow=(new Date().getMonth()+3)%12+1;S.bfy=S.bfy||fyNow;S.bm=S.bm||mNow;
  const canC=['plan','dir','sys'].includes(S.user.role),M=S.meta.fyMonths;
  main(`<h1>ยืนยันยอดซ่อมบำรุงรายเดือน</h1><p class="sub">ยอดที่พัสดุตัดงบจริงในเดือนนั้น แยกตามรหัสกิจกรรม — งานยุทธศาสตร์ตรวจแล้วกดยืนยัน</p>
@@ -409,15 +424,22 @@ $('main').addEventListener('click',e=>{const g=s=>e.target.closest(s);let b;
   if(!list.length){toast('ไม่มีรายการ',true);return}
   doPrint(`<div class="stickers">${list.map(x=>`<div class="stk">${qrSvg(x.url)}<div><b>${esc(x.t)}</b></div><div>${esc(x.s)}</div><div>${esc(x.r)}</div><div>สแกนเพื่อแจ้งซ่อม</div></div>`).join('')}</div>`);return}
 });
-async function refreshQueueCount(){if(!S.user)return;const l=await api('queue',{},{busy:false}).catch(()=>null);if(l){S.qn=l.length;renderShell()}}
+const refreshQueueCount=()=>refreshQueue(0);
 
 // ---------- start ----------
 (async()=>{
  if(API_URL.startsWith('PASTE')){$('ver').textContent=VERSION;main(`<div class="warn"><b>ยังไม่ได้ตั้งค่า</b><br>แก้ไฟล์ index.html บรรทัด API_URL ใส่ URL ของ GAS Web App (ลงท้าย /exec)</div>`);return}
- try{S.meta=await api('meta',{},{busy:false})}catch(e){main(`<div class="warn">ติดต่อเซิร์ฟเวอร์ไม่ได้: ${esc(e.message)}</div>`);return}
  const q=new URLSearchParams(location.search),a=q.get('a'),r=q.get('r'),t=q.get('t');
- const h=location.hash.slice(1);go(PAGES[h]&&can(h)?h:(S.user&&!a&&!r?'queue':'report'));
- if(S.user)refreshQueueCount();
+ const start=()=>{const h=location.hash.slice(1);go(PAGES[h]&&can(h)?h:(S.user&&!a&&!r?'queue':'report'))};
+ // เปิดได้ทันทีจากข้อมูลที่จำไว้ แล้วโหลดของใหม่รอบเดียว (boot) เบื้องหลัง
+ S.meta=lc.get('meta');if(S.user)cachedQueue();
+ S.booting=true;
+ const boot=api('boot',{},{busy:false}).then(d=>{S.booting=false;const first=!S.meta;S.meta=d.meta;lc.set('meta',d.meta);
+  if(d.authFailed){logout(true)}else if(d.user){S.user=d.user;store.set('rd_user',JSON.stringify(d.user));setQueue(d.queue)}
+  if(first)start();else{renderShell();if(S.page==='queue')drawQueue()}});
+ if(S.meta)start();
+ else{try{await boot}catch(e){main(`<div class="warn">ติดต่อเซิร์ฟเวอร์ไม่ได้: ${esc(e.message)}</div>`);return}}
+ boot.catch(()=>{S.booting=false});
  if(a||r)lookup(a||r);
  if(t)openTicket(t.toUpperCase());
  if(a||r||t)history.replaceState(null,'',location.pathname+location.hash);

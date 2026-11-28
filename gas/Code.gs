@@ -1,7 +1,7 @@
 /**
  * RepairDesk — ระบบแจ้งซ่อม โรงพยาบาลร้องกวาง
  * Backend: Google Apps Script (Web App API) + Google Sheet
- * Version: v0.7 (ทดลองใช้หน้างาน)
+ * Version: v0.8 (ทดลองใช้หน้างาน)
  *
  * ติดตั้ง: ดู README.md
  *  1) สร้าง Google Sheet ใหม่ → ส่วนขยาย → Apps Script → วางไฟล์นี้
@@ -9,7 +9,7 @@
  *  3) Deploy เป็น Web app: Execute as = Me, Who has access = Anyone
  */
 
-const VERSION = 'v0.7';
+const VERSION = 'v0.8';
 
 // ---------- โครงสร้างข้อมูล ----------
 const SHEETS = {
@@ -180,13 +180,18 @@ const PUBLIC = {
     const t = findTicket_(req.id);
     return t ? publicTicket_(t) : null;
   },
-  login: (req) => login_(req)
+  login: (req) => login_(req),
+  // โหลดครั้งเดียวตอนเปิดหน้าเว็บ: meta + ผู้ใช้ + งานของฉัน (ลดจำนวนรอบเรียก)
+  boot: (req) => {
+    const meta = PUBLIC.meta(req), user = req.token ? auth_(req.token) : null;
+    return { meta, user, queue: user ? queue_(user) : null, authFailed: !!req.token && !user };
+  }
 };
 
 const PRIVATE = {
   me: (req, u) => u,
-  queue: (req, u) => rows_('Tickets').filter(t => canAct_(u, t).length).map(fullTicket_),
-  openAll: (req, u) => rows_('Tickets').filter(t => !isDone_(t)).map(fullTicket_),
+  queue: (req, u) => queue_(u),
+  openAll: (req, u) => rows_('Tickets').filter(t => !isDone_(t)).map(publicTicket_),
   ticket: (req, u) => {
     const t = findTicket_(req.id);
     if (!t) throw new Error('ไม่พบเลขงาน ' + req.id);
@@ -212,8 +217,10 @@ const PRIVATE = {
       sh.appendRow([req.name, q, Number(req.min) || 0, req.unit || '']);
     } else {
       sh.getRange(i + 2, 2).setValue(Number(data[i].qty) + q);
+      invalidate_('Spares');
       if (req.min !== undefined && req.min !== '') sh.getRange(i + 2, 3).setValue(Number(req.min));
     }
+    invalidate_('Spares');
     log_(u.username, 'spareReceive', req.name + ' +' + q);
     return true;
   },
@@ -224,7 +231,14 @@ const PRIVATE = {
     log_(u.username, 'useReported', '');
     return true;
   },
-  dash: (req, u) => { need_(u, ['admin', 'sec', 'plan']); return dash_(); },
+  dash: (req, u) => {
+    need_(u, ['admin', 'sec', 'plan']);
+    const c = CacheService.getScriptCache(), hit = c.get('dash:' + dataVer_());
+    if (hit) return JSON.parse(hit);
+    const d = dash_();
+    try { c.put('dash:' + dataVer_(), JSON.stringify(d), 120); } catch (e) {}
+    return d;
+  },
   qrList: (req, u) => { need_(u, []); return { assets: rows_('Assets'), rooms: rows_('Rooms') }; },
   attachPdf: (req, u) => {
     need_(u, ['supply']);
@@ -273,6 +287,7 @@ function nextId_() {
   if (Number(String(sh.getRange(rY, 2).getValue()).replace(/^'/, '')) !== Number(beYY)) { seq = 0; sh.getRange(rY, 2).setValue(Number(beYY)); }
   seq++;
   sh.getRange(rS, 2).setValue(seq);
+  invalidate_('Config');
   return 'RQ' + beYY + '-' + ('000' + seq).slice(-4);
 }
 
@@ -293,6 +308,7 @@ function techResult_(req, u) {
         if (Number(sp[i].qty) < q) throw new Error(x.name + ' เหลือไม่พอ');
         sh.getRange(i + 2, 2).setValue(Number(sp[i].qty) - q);
         sp[i].qty = Number(sp[i].qty) - q;
+        invalidate_('Spares');
         appendObj_('SpareUse', { at: now, ticketId: t.id, name: x.name, qty: q, by: u.name, reportedAt: '' });
       });
       setTicket_(t.id, { track: 'A', step: 2, techResult: clip_(req.result, 500), stepAt: now, closedAt: now });
@@ -737,6 +753,14 @@ function need_(u, roles) {
 }
 
 // ---------- ข้อมูลใบงาน ----------
+function queue_(u) {
+  return rows_('Tickets').filter(t => canAct_(u, t).length).map(t => {
+    const f = fullTicket_(t);
+    f.can = canAct_(u, t);
+    if (Number(t.step) === 2 && t.track === 'B') f.acts = actStats_(codeOf_(t));
+    return f;
+  });
+}
 function stepsOf_(t) { return STEPS[t.track || 'B']; }
 function stepName_(t) { return isDone_(t) ? 'เสร็จแล้ว' : stepsOf_(t)[Number(t.step)]; }
 function publicTicket_(t) {
@@ -750,9 +774,17 @@ function fullTicket_(t) {
   const p = publicTicket_(t);
   Object.assign(p, { reporter: t.reporter, tel: t.tel, kind: t.kind, techResult: t.techResult, total: Number(t.total) || 0, actual: Number(t.actual) || 0,
     photoUrl: t.photoUrl, budgetNote: t.budgetNote, pdfUrl: t.pdfUrl,
-    items: rows_('Items').filter(i => i.ticketId === t.id).map(i => ({ name: i.name, qty: Number(i.qty), price: Number(i.price) })),
-    history: rows_('History').filter(h => h.ticketId === t.id).map(h => ({ at: iso_(h.at), step: h.step, stepName: h.stepName, by: h.by, action: h.action, note: h.note })) });
+    items: byTicket_('Items', t.id).map(i => ({ name: i.name, qty: Number(i.qty), price: Number(i.price) })),
+    history: byTicket_('History', t.id).map(h => ({ at: iso_(h.at), step: h.step, stepName: h.stepName, by: h.by, action: h.action, note: h.note })) });
   return p;
+}
+const _idx = {};
+function byTicket_(name, id) {
+  if (!_idx[name] || _idx[name].src !== rows_(name)) {
+    const m = {}; rows_(name).forEach(r => (m[r.ticketId] = m[r.ticketId] || []).push(r));
+    _idx[name] = { src: rows_(name), m };
+  }
+  return _idx[name].m[id] || [];
 }
 function findTicket_(id) { return rows_('Tickets').find(t => t.id === String(id || '').trim().toUpperCase()); }
 function setTicket_(id, patch) {
@@ -784,6 +816,8 @@ function saveFile_(dataUrl, name, mime) {
 
 // ---------- Sheet helpers ----------
 const _cache = {};
+// ชีตเล็กที่อ่านบ่อย เก็บใน CacheService 10 นาที (ล้างอัตโนมัติเมื่อระบบเขียน หรือมีคนแก้ชีตเอง — onEdit)
+const CACHED_SHEETS = ['Config', 'Users', 'Units', 'Rooms', 'PlanActs', 'Spares', 'Assets'];
 function sheet_(name) {
   const sh = SpreadsheetApp.getActive().getSheetByName(name);
   if (!sh) throw new Error('ไม่พบชีต ' + name + ' — เรียก setup() ก่อน');
@@ -791,11 +825,43 @@ function sheet_(name) {
 }
 function rows_(name) {
   if (_cache[name]) return _cache[name];
+  const useC = CACHED_SHEETS.includes(name);
+  if (useC) { const hit = bigGet_('rows:' + name); if (hit) return (_cache[name] = hit); }
   const sh = sheet_(name), v = sh.getDataRange().getValues(), h = v.shift();
-  _cache[name] = v.filter(r => r.some(c => c !== '')).map(r => { const o = {}; h.forEach((k, i) => o[k] = r[i]); return o; });
+  _cache[name] = v.filter(r => r.some(c => c !== '')).map(r => { const o = {}; h.forEach((k, i) => o[k] = r[i] instanceof Date ? r[i].toISOString() : r[i]); return o; });
+  if (useC) bigPut_('rows:' + name, _cache[name], 600);
   return _cache[name];
 }
-function invalidate_(name) { delete _cache[name]; }
+function invalidate_(name) {
+  delete _cache[name];
+  if (CACHED_SHEETS.includes(name)) bigDel_('rows:' + name);
+  if (name === 'Tickets' || name === 'Ledger' || name === 'Spares') bumpVer_();
+}
+// เวอร์ชันข้อมูล: เปลี่ยนทุกครั้งที่ใบงาน/งบเปลี่ยน ใช้ล้างแคช dashboard
+function dataVer_() { return CacheService.getScriptCache().get('ver') || '0'; }
+function bumpVer_() { CacheService.getScriptCache().put('ver', String(Date.now()), 21600); }
+// CacheService จำกัด 100KB ต่อคีย์ — แบ่งเก็บเป็นชิ้น
+function bigPut_(key, obj, ttl) {
+  try {
+    const s = JSON.stringify(obj), n = Math.ceil(s.length / 90000) || 1, m = { [key]: String(n) };
+    for (let i = 0; i < n; i++) m[key + ':' + i] = s.slice(i * 90000, (i + 1) * 90000);
+    if (n <= 20) CacheService.getScriptCache().putAll(m, ttl);
+  } catch (e) {}
+}
+function bigGet_(key) {
+  try {
+    const c = CacheService.getScriptCache(), n = Number(c.get(key) || 0);
+    if (!n) return null;
+    const keys = []; for (let i = 0; i < n; i++) keys.push(key + ':' + i);
+    const parts = c.getAll(keys);
+    if (keys.some(k => parts[k] === undefined || parts[k] === null)) return null;
+    return JSON.parse(keys.map(k => parts[k]).join(''));
+  } catch (e) { return null; }
+}
+function bigDel_(key) { try { const c = CacheService.getScriptCache(); c.remove(key); } catch (e) {} }
+// แก้ชีตเองใน Google Sheet → ล้างแคชของชีตนั้นทันที
+function onEdit(e) { try { invalidate_(e.range.getSheet().getName()); } catch (x) {} }
+
 function appendObj_(name, obj) {
   sheet_(name).appendRow(SHEETS[name].map(k => obj[k] === undefined ? '' : obj[k]));
   invalidate_(name);
