@@ -1,7 +1,7 @@
 /**
  * RepairDesk — ระบบแจ้งซ่อม โรงพยาบาลร้องกวาง
  * Backend: Google Apps Script (Web App API) + Google Sheet
- * Version: v0.9 (ทดลองใช้หน้างาน)
+ * Version: v0.10 (ทดลองใช้หน้างาน)
  *
  * ติดตั้ง: ดู README.md
  *  1) สร้าง Google Sheet ใหม่ → ส่วนขยาย → Apps Script → วางไฟล์นี้
@@ -9,7 +9,7 @@
  *  3) Deploy เป็น Web app: Execute as = Me, Who has access = Anyone
  */
 
-const VERSION = 'v0.9';
+const VERSION = 'v0.10';
 
 // ---------- โครงสร้างข้อมูล ----------
 const SHEETS = {
@@ -219,6 +219,10 @@ const PRIVATE = {
   monthView: (req, u) => { need_(u, ['plan', 'admin', 'asec', 'sec']); return monthView_(Number(req.fy), Number(req.m)); },
   monthConfirm: (req, u) => { need_(u, ['plan']); return monthConfirm_(Number(req.fy), Number(req.m), u); },
   syncPlan: (req, u) => { need_(u, ['plan']); return syncPlan(); },
+  adminList: (req, u) => { need_(u, []); return adminList_(req.sheet); },
+  adminSave: (req, u) => { need_(u, []); return adminSave_(req.sheet, req.orig, req.row || {}, u); },
+  adminDelete: (req, u) => { need_(u, []); return adminDelete_(req.sheet, req.key, u); },
+  adminImport: (req, u) => { need_(u, []); return adminImport_(req.sheet, req.rows || [], u); },
   advance: (req, u) => advance_(req, u),
   spares: () => ({ list: rows_('Spares'), use: rows_('SpareUse').filter(r => !r.reportedAt).reverse() }),
   spareReceive: (req, u) => {
@@ -638,6 +642,114 @@ function writeBack_(fy, m, v, u, now, prev) {
     osh.appendRow(row); nO++;
   }));
   return { actual: nA, off: nO };
+}
+
+// ---------- ผู้ดูแลระบบ: แก้ข้อมูลหลักผ่านหน้าเว็บ (เฉพาะ sys / ผอ.) ----------
+const ADMIN = {
+  Users:  { key: 'email', fields: ['email', 'name', 'role', 'unit', 'active', 'tgChatId'] },
+  Assets: { key: 'assetNo', fields: ['assetNo', 'name', 'unit', 'room'] },
+  Rooms:  { key: 'code', fields: ['code', 'unit', 'room'] },
+  Spares: { key: 'name', fields: ['name', 'qty', 'min', 'unit'] },
+  Config: { key: 'key', fields: ['value'], noAdd: true, noDelete: true, hide: ['seq', 'seqYear', 'folderId'] }
+};
+function adminDef_(sheet) { const d = ADMIN[sheet]; if (!d) throw new Error('แก้ชีตนี้ผ่านเว็บไม่ได้'); return d; }
+function adminTable_(sheet) {
+  const sh = sheet_(sheet), v = sh.getDataRange().getValues(), head = v.shift().map(String);
+  return { sh, head, rows: v.map((r, i) => ({ r, i: i + 2 })).filter(x => x.r.some(c => c !== '')) };
+}
+function adminList_(sheet) {
+  const d = adminDef_(sheet), t = adminTable_(sheet), ki = t.head.indexOf(d.key);
+  const rows = t.rows.filter(x => !(d.hide || []).includes(String(x.r[ki])))
+    .map(x => { const o = {}; t.head.forEach((h, j) => { if (!/Hash$|^salt$/.test(h)) o[h] = x.r[j] instanceof Date ? x.r[j].toISOString() : x.r[j]; }); return o; });
+  return { sheet, key: d.key, fields: d.fields, noAdd: !!d.noAdd, noDelete: !!d.noDelete, rows, me: myEmail_() };
+}
+function adminClean_(sheet, row) {
+  const d = ADMIN[sheet], o = {};
+  d.fields.forEach(f => { if (row[f] !== undefined) o[f] = typeof row[f] === 'string' ? row[f].trim() : row[f]; });
+  if (sheet === 'Users') {
+    o.email = String(o.email || '').toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(o.email)) throw new Error('อีเมลไม่ถูกต้อง: ' + (row.email || ''));
+    if (!ROLE_NAME[o.role]) throw new Error('บทบาทไม่ถูกต้อง: ' + (row.role || ''));
+    if (!o.name) throw new Error('ใส่ชื่อ');
+    if (o.role === 'head' && !unitRec_(o.unit)) throw new Error('หัวหน้างานต้องเลือกหน่วยงาน');
+    if (o.unit) o.unit = unitCodeAny_(o.unit) || o.unit;
+    o.active = o.active === undefined ? true : truthy_(o.active);
+  }
+  if (sheet === 'Assets' || sheet === 'Rooms') {
+    if (!o[d.key]) throw new Error('ใส่' + (sheet === 'Assets' ? 'เลขครุภัณฑ์' : 'รหัสจุด QR'));
+    if (!unitRec_(o.unit)) throw new Error('ไม่พบหน่วยงาน ' + (o.unit || '') + ' (ใช้รหัสหรือชื่อตามไฟล์แผน)');
+    o.unit = unitCodeAny_(o.unit) || o.unit;
+    if (sheet === 'Rooms') { o.code = String(o.code).toUpperCase(); if (!o.room) throw new Error('ใส่ชื่อพื้นที่'); }
+  }
+  if (sheet === 'Spares') {
+    if (!o.name) throw new Error('ใส่ชื่อรายการ');
+    ['qty', 'min'].forEach(k => { if (o[k] !== undefined) { o[k] = Number(o[k]); if (!(o[k] >= 0)) throw new Error(k + ' ต้องเป็นตัวเลข'); } });
+  }
+  return o;
+}
+function adminSave_(sheet, orig, row, u) {
+  const d = adminDef_(sheet), lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const o = adminClean_(sheet, row), t = adminTable_(sheet), ki = t.head.indexOf(d.key);
+    const norm = v => String(v).trim().toLowerCase();
+    const find = k => t.rows.find(x => norm(x.r[ki]) === norm(k));
+    let target = null;
+    if (orig !== undefined && orig !== null && orig !== '') { target = find(orig); if (!target) throw new Error('ไม่พบรายการเดิม (อาจถูกแก้ไปแล้ว) — รีเฟรช'); }
+    else if (d.noAdd) throw new Error('เพิ่มรายการในชีตนี้ไม่ได้');
+    if (o[d.key] !== undefined) { const dup = find(o[d.key]); if (dup && dup !== target) throw new Error('มี "' + o[d.key] + '" อยู่แล้ว'); }
+    if (sheet === 'Users' && target && norm(target.r[ki]) === norm(u.email) && (!o.active || !['sys', 'dir'].includes(o.role)))
+      throw new Error('แก้สิทธิ์ของตัวเองจนเข้าเมนูผู้ดูแลไม่ได้ — ให้ผู้ดูแลอีกคนแก้');
+    if (sheet === 'Config' && target && /^sla_\d$/.test(String(target.r[ki])) && !(Number(o.value) > 0)) throw new Error('จำนวนวันต้องมากกว่า 0');
+    if (target) {
+      Object.keys(o).forEach(k => { const c = t.head.indexOf(k); if (c >= 0) t.sh.getRange(target.i, c + 1).setValue(o[k]); });
+    } else {
+      t.sh.appendRow(t.head.map(h => o[h] === undefined ? '' : o[h]));
+    }
+    invalidate_(sheet);
+  } finally { lock.releaseLock(); }
+  log_(u.username, 'admin:' + sheet, (orig ? 'แก้ ' + orig : 'เพิ่ม ') + ' ' + JSON.stringify(row).slice(0, 300));
+  return true;
+}
+function adminDelete_(sheet, key, u) {
+  const d = adminDef_(sheet);
+  if (d.noDelete) throw new Error('ลบรายการในชีตนี้ไม่ได้');
+  if (sheet === 'Users' && String(key).toLowerCase() === String(u.email).toLowerCase()) throw new Error('ลบตัวเองไม่ได้');
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const t = adminTable_(sheet), ki = t.head.indexOf(d.key);
+    const x = t.rows.find(r => String(r.r[ki]).trim().toLowerCase() === String(key).trim().toLowerCase());
+    if (!x) throw new Error('ไม่พบรายการ');
+    t.sh.deleteRow(x.i);
+    invalidate_(sheet);
+  } finally { lock.releaseLock(); }
+  log_(u.username, 'admin:' + sheet, 'ลบ ' + key);
+  return true;
+}
+// นำเข้าหลายแถว (วางจาก Excel) — มีอยู่แล้วแก้ทับ ไม่มีเพิ่มใหม่
+function adminImport_(sheet, rows, u) {
+  const d = adminDef_(sheet);
+  if (d.noAdd) throw new Error('นำเข้าชีตนี้ไม่ได้');
+  if (rows.length > 2000) throw new Error('นำเข้าได้ครั้งละไม่เกิน 2,000 แถว');
+  const clean = rows.map((r, i) => { try { return adminClean_(sheet, r); } catch (e) { throw new Error('แถว ' + (i + 1) + ': ' + e.message); } });
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  let add = 0, upd = 0;
+  try {
+    const t = adminTable_(sheet), ki = t.head.indexOf(d.key), idx = {};
+    t.rows.forEach(x => idx[String(x.r[ki]).trim().toLowerCase()] = x);
+    const news = [];
+    clean.forEach(o => {
+      const x = idx[String(o[d.key]).trim().toLowerCase()];
+      if (sheet === 'Users' && x && String(o.email) === String(u.email).toLowerCase() && (!o.active || !['sys', 'dir'].includes(o.role))) return;
+      if (x) { const row = x.r.slice(); Object.keys(o).forEach(k => { const c = t.head.indexOf(k); if (c >= 0) row[c] = o[k]; });
+               t.sh.getRange(x.i, 1, 1, row.length).setValues([row]); upd++; }
+      else { const row = t.head.map(h => o[h] === undefined ? '' : o[h]); news.push(row); idx[String(o[d.key]).trim().toLowerCase()] = { r: row }; }
+    });
+    if (news.length) t.sh.getRange(t.sh.getLastRow() + 1, 1, news.length, t.head.length).setValues(news);
+    add = news.length;
+    invalidate_(sheet);
+  } finally { lock.releaseLock(); }
+  log_(u.username, 'admin:import:' + sheet, 'เพิ่ม ' + add + ' แก้ ' + upd);
+  return { add, upd };
 }
 
 // ---------- Dashboard ----------

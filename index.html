@@ -131,13 +131,13 @@ td.r,th.r{text-align:right;white-space:nowrap}
 {
 // ====== ตั้งค่า: ใส่ URL ของ GAS Web App (ลงท้าย /exec) ======
 const API_URL = 'https://script.google.com/macros/s/AKfycbwSoOarqd_6tC0j7wqdwhel3s7TSF1lsbFhyjRKIZBjL_Y5FHX-Ri0E-KVkrA1xHgzS/exec';
-const VERSION = 'v0.9';
+const VERSION = 'v0.10';
 // ============================================================
 
 const CATS=[['ไฟฟ้า','<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>'],['ประปา / น้ำรั่ว','<path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z"/>'],['แอร์ / พัดลม','<rect x="3" y="4" width="18" height="8" rx="2"/><path d="M7 16v3M12 16v4M17 16v3"/>'],['ประตู / หน้าต่าง','<rect x="6" y="3" width="12" height="18" rx="1"/><circle cx="15" cy="12" r="1"/>'],['โต๊ะ / เก้าอี้ / เตียง','<path d="M7 3v9h10V3M5 12h14v3H5zM7 15v6M17 15v6"/>'],['อุปกรณ์สำนักงาน','<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'],['อื่น ๆ','<circle cx="6" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="18" cy="12" r="1.5"/>']];
 const ADV={2:'',3:'พิมพ์และลงนามแล้ว ส่งหัวหน้างาน',4:'หัวหน้างานลงนามแล้ว ส่งพ่อบ้าน',5:'พ่อบ้านลงนามแล้ว ส่ง ผอ.',6:'ผอ. อนุมัติแล้ว ส่งพัสดุจัดซื้อ',7:'ได้ของ/ตรวจรับแล้ว ส่งช่าง',8:'ซ่อมเสร็จ แจ้งหน่วยงาน'};
-const PAGES={report:'แจ้งซ่อม',unit:'งานของหน่วยงาน',queue:'งานของฉัน',docs:'สแกนเอกสาร',stock:'อะไหล่สำรอง',dash:'Dashboard ผู้บริหาร',budget:'ยืนยันยอดรายเดือน',qr:'พิมพ์ QR'};
-const ACCESS={queue:'*',docs:'*',stock:['tech','supply','dir','sys'],dash:['admin','asec','sec','plan','dir','sys'],budget:['plan','admin','asec','sec','dir','sys'],qr:['dir','sys']};
+const PAGES={report:'แจ้งซ่อม',unit:'งานของหน่วยงาน',queue:'งานของฉัน',docs:'สแกนเอกสาร',stock:'อะไหล่สำรอง',dash:'Dashboard ผู้บริหาร',budget:'ยืนยันยอดรายเดือน',admin:'ตั้งค่าระบบ',qr:'พิมพ์ QR'};
+const ACCESS={queue:'*',docs:'*',stock:['tech','supply','dir','sys'],dash:['admin','asec','sec','plan','dir','sys'],budget:['plan','admin','asec','sec','dir','sys'],qr:['dir','sys'],admin:['dir','sys']};
 
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -406,6 +406,52 @@ R.budget=async()=>{const fyNow=S.meta.planFY||S.meta.fy,mNow=(new Date().getMont
  ${v.rows.map(r=>`<tr><td><b>${esc(r.actCode||'นอกแผน')}</b></td><td>${esc(r.actName)}</td><td>${esc(r.unitCode)}</td><td class="r">${r.actCode?Number(r.planMonth).toLocaleString('th-TH'):'–'}</td><td class="r"><b>${Number(r.amount).toLocaleString('th-TH')}</b></td><td>${r.tickets.map(x=>`<a data-open="${esc(x.id)}" style="color:var(--blue);cursor:pointer">${esc(x.id)}</a>${x.late?' <span class="pill o">ใหม่</span>':''}`).join(', ')}</td></tr>`).join('')||'<tr><td colspan="6" class="mute">เดือนนี้ยังไม่มีการตัดงบจริง</td></tr>'}</table></div>
  ${v.reservedOpen?`<p class="mute">มีใบที่จองงบไว้แต่ยังไม่จ่ายจริง ${v.reservedOpen} ใบ (ไม่นับในยอดเดือนนี้)</p>`:''}
  ${canC?`<div style="margin-top:14px"><button class="btn big ${v.confirmed?'ghost':''}" id="bconf">${v.confirmed?'ยืนยันซ้ำ':'ยืนยันยอด'} ${esc(v.monthName)} ${v.fy}</button></div><p class="note">${v.writeBack?'ยืนยันแล้วระบบบวกยอดเข้าชีต Actual ของ PlanFinn2570 ตามรหัสกิจกรรมและเดือน (ไม่ทับยอดที่ลงไว้เอง) และใส่รายการนอกแผนในชีต OffPlan':'ตั้งค่าอ่านอย่างเดียว — ยืนยันแล้วยังไม่เขียนลงไฟล์แผน'}</p>`:''}`};
+// ---------- ตั้งค่าระบบ (ผู้ดูแล) ----------
+const ADM={Users:{t:'ผู้ใช้',f:{email:'Gmail',name:'ชื่อ',role:'บทบาท',unit:'หน่วยงาน (หัวหน้างาน)',active:'ใช้งาน',tgChatId:'Telegram chat id'},imp:'email · ชื่อ · role · หน่วยงาน · ใช้งาน(TRUE/FALSE) · Telegram'},
+ Assets:{t:'ครุภัณฑ์',f:{assetNo:'เลขครุภัณฑ์',name:'ชื่อ',unit:'หน่วยงานเจ้าของงบ',room:'พื้นที่ที่ตั้ง'},imp:'เลขครุภัณฑ์ · ชื่อ · รหัสหน่วยงาน · พื้นที่'},
+ Rooms:{t:'พื้นที่ / จุด QR',f:{code:'รหัสจุด QR',unit:'หน่วยงานเจ้าของงบ',room:'ชื่อพื้นที่'},imp:'รหัสจุด · รหัสหน่วยงาน · ชื่อพื้นที่'},
+ Spares:{t:'อะไหล่สำรอง',f:{name:'รายการ',qty:'คงเหลือ',min:'ขั้นต่ำ',unit:'หน่วยนับ'},imp:'รายการ · คงเหลือ · ขั้นต่ำ · หน่วยนับ'},
+ Config:{t:'ตั้งค่า',f:{key:'ค่า',value:'ค่าที่ตั้ง',note:'คำอธิบาย'}}};
+R.admin=async()=>{S.at=S.at||'Users';const tabs=Object.keys(ADM).concat(['Units']);
+ main(`<h1>ตั้งค่าระบบ</h1><p class="sub">เพิ่ม แก้ไข ลบ ข้อมูลหลักได้จากหน้านี้ ไม่ต้องเปิด Google Sheet</p>
+ <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px">${tabs.map(k=>`<button class="tab ${k===S.at?'on':''}" data-at="${k}" style="min-height:44px;padding:8px 14px">${esc(k==='Units'?'หน่วยงาน':ADM[k].t)}</button>`).join('')}</div><div id="ad"><p class="mute">กำลังโหลด…</p></div>`);
+ if(S.at==='Units'){$('ad').innerHTML=`<div class="card"><p>รหัสและชื่อหน่วยงานซิงก์จากไฟล์ <b>PlanFinn2570</b> อัตโนมัติทุกวัน แก้ที่ไฟล์แผนแล้วกดซิงก์</p><button class="btn" id="bsync">ซิงก์แผนเงินบำรุงตอนนี้</button></div>
+  <div class="card scroll" style="margin-top:12px"><table><tr><th>รหัส</th><th>ชื่อหน่วยงาน</th><th>พื้นที่</th></tr>${S.meta.unitInfo.map(u=>`<tr><td>${esc(u.code)}</td><td>${esc(u.unit)}</td><td class="mute">${esc(areasOf(u.unit).join(', '))}</td></tr>`).join('')}</table></div>`;return}
+ swr('adm:'+S.at,'adminList',{sheet:S.at},d=>{S._ad=d;drawAdmin()})};
+function admVal(sheet,k,v){if(k==='role')return esc((S.meta.roleName||{})[v]||v);if(k==='unit')return esc(v?uLabel(unitNameOf(v)):'');if(k==='active')return String(v).toUpperCase()==='TRUE'||v===true?'<span class="pill g">ใช้งาน</span>':'<span class="pill o">ปิด</span>';return esc(v)}
+const unitNameOf=v=>{const i=S.meta.unitInfo.find(x=>x.code===String(v)||x.unit===String(v));return i?i.unit:String(v)};
+function drawAdmin(){const d=S._ad,A=ADM[d.sheet],q=($('adq')&&$('adq').value||'').toLowerCase(),cols=Object.keys(A.f);
+ const rows=d.rows.filter(r=>!q||cols.some(k=>String(r[k]??'').toLowerCase().includes(q)));
+ const keep=$('adq')?$('adq').value:'';
+ $('ad').innerHTML=`<div class="row" style="margin-bottom:10px"><input type="text" id="adq" placeholder="ค้นหา" value="${esc(keep)}" style="max-width:320px">
+  <div style="display:flex;gap:8px;flex-wrap:wrap">${d.noAdd?'':`<button class="btn sm" id="adadd">+ เพิ่ม${esc(A.t)}</button>`}${A.imp?'<button class="btn ghost sm" id="adimp">วางจาก Excel</button>':''}</div></div>
+  <p class="mute">${rows.length} รายการ${q?' (จากทั้งหมด '+d.rows.length+')':''}</p>
+  <div class="card scroll"><table class="stack"><tr>${cols.map(k=>`<th>${esc(A.f[k])}</th>`).join('')}<th></th></tr>
+  ${rows.map(r=>`<tr>${cols.map(k=>`<td data-l="${esc(A.f[k])}">${admVal(d.sheet,k,r[k])}</td>`).join('')}<td style="white-space:nowrap"><button class="btn ghost sm" data-aded="${esc(r[d.key])}">แก้ไข</button></td></tr>`).join('')||`<tr><td colspan="${cols.length+1}" class="mute">ยังไม่มีข้อมูล</td></tr>`}</table></div>`;
+ if(keep){const i=$('adq');i.focus();i.setSelectionRange(keep.length,keep.length)}}
+function admField(sheet,k,v){const A=ADM[sheet],L=A.f[k];
+ if(k==='role')return `<label class="f" for="af_${k}">${L}</label><select id="af_${k}">${Object.entries(S.meta.roleName).map(([r,n])=>`<option value="${r}" ${r===v?'selected':''}>${esc(n)}</option>`).join('')}</select>`;
+ if(k==='unit'&&sheet!=='Spares')return `<label class="f" for="af_${k}">${L}</label><select id="af_${k}"><option value="">—</option>${S.meta.unitInfo.map(u=>`<option value="${esc(u.code||u.unit)}" ${String(v)===u.code||String(v)===u.unit?'selected':''}>${esc((u.code?u.code+' · ':'')+u.unit)}</option>`).join('')}</select>`;
+ if(k==='active')return `<label class="chk" style="background:var(--okS)"><input type="checkbox" id="af_${k}" ${v===undefined||v===''||String(v).toUpperCase()==='TRUE'||v===true?'checked':''}><span>เปิดใช้งาน</span></label>`;
+ if(k==='key'||k==='note')return `<p class="mute" style="margin:6px 0">${esc(L)}: <b>${esc(v)}</b></p>`;
+ const num=['qty','min'].includes(k);return `<label class="f" for="af_${k}">${L}</label><input type="${num?'number':'text'}" id="af_${k}" value="${esc(v??'')}" ${k==='email'?'inputmode="email" autocapitalize="none"':''}>`}
+function admForm(key){const d=S._ad,A=ADM[d.sheet],r=key==null?{}:d.rows.find(x=>String(x[d.key])===String(key))||{},cols=Object.keys(A.f);
+ openMd(`<h2 style="margin-top:0">${key==null?'เพิ่ม':'แก้ไข'}${esc(A.t)}</h2>${cols.map(k=>admField(d.sheet,k,r[k])).join('')}
+ ${d.sheet==='Users'?'<p class="note">หัวหน้างานต้องเลือกหน่วยงาน · ผู้ใช้เข้าระบบด้วย Gmail นี้ + รหัส OTP ทางอีเมล</p>':''}${d.sheet==='Config'&&/^sla_/.test(r.key)?'<p class="note">จำนวนวันที่ขั้นนี้ทำได้ก่อนถือว่าเกินกำหนด</p>':''}
+ <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:16px"><button class="btn big" id="afok" style="flex:1">บันทึก</button>${key!=null&&!d.noDelete?'<button class="btn ghost" id="afdel" style="color:var(--org);border-color:var(--org)">ลบ</button>':''}</div>`);
+ $('mc').onclick=e=>{if(e.target.id==='afok'){const row={};cols.forEach(k=>{const el=$('af_'+k);if(!el)return;row[k]=el.type==='checkbox'?el.checked:el.value});
+   run(async()=>{await api('adminSave',{sheet:d.sheet,orig:key,row});closeMd();toast('บันทึกแล้ว');admAfter(d.sheet)})}
+  if(e.target.id==='afdel'){openMd(`<h2 style="margin-top:0">ยืนยันการลบ</h2><p>ลบ <b>${esc(key)}</b> ออกจาก${esc(A.t)}? ลบแล้วกู้คืนไม่ได้${d.sheet==='Users'?' (ถ้าแค่ไม่ให้เข้าระบบ ให้ปิดใช้งานแทน)':''}</p><button class="btn big org" id="afdelok">ลบ</button>`);
+   $('mc').onclick=x=>{if(x.target.id==='afdelok')run(async()=>{await api('adminDelete',{sheet:d.sheet,key});closeMd();toast('ลบแล้ว');admAfter(d.sheet)})}}}}
+function admImport(){const d=S._ad,A=ADM[d.sheet],cols=d.fields.filter(k=>k in A.f);
+ openMd(`<h2 style="margin-top:0">วางข้อมูล${esc(A.t)}จาก Excel</h2><p class="mute">คัดลอกคอลัมน์ตามลำดับนี้ (ไม่ต้องมีหัวตาราง) แล้ววางลงช่อง:<br><b>${esc(A.imp)}</b><br>ถ้ามีอยู่แล้ว (${esc(A.f[d.key])} ซ้ำ) จะแก้ทับ ไม่ซ้ำจะเพิ่มใหม่</p>
+ <textarea id="aip" style="min-height:200px;font-family:monospace;font-size:14px"></textarea><p id="aipv" class="mute"></p><button class="btn big" id="aipok">นำเข้า</button>`);
+ const parse=()=>$('aip').value.split(/\r?\n/).map(l=>l.split('\t')).filter(c=>c.some(x=>x.trim())).map(c=>{const o={};cols.forEach((k,i)=>{if(c[i]!==undefined)o[k]=c[i].trim()});return o});
+ $('mc').oninput=()=>{$('aipv').textContent=parse().length+' แถว'};
+ $('mc').onclick=e=>{if(e.target.id!=='aipok')return;const rows=parse();if(!rows.length){toast('ยังไม่มีข้อมูล',true);return}
+  run(async()=>{const r=await api('adminImport',{sheet:d.sheet,rows});closeMd();toast(`เพิ่ม ${r.add} · แก้ ${r.upd} รายการ`);admAfter(d.sheet)})}}
+function admAfter(sheet){delete S.c['adm:'+sheet];R.admin();if(['Rooms','Config','Users'].includes(sheet))api('meta',{},{busy:false}).then(m=>{S.meta=m;lc.set('meta',m)}).catch(()=>{});if(sheet==='Users')refreshQueue(0)}
+
 R.qr=async()=>{main(`<h1>พิมพ์สติกเกอร์ QR</h1><p class="sub">ติดบนครุภัณฑ์ และหน้าห้อง/จุด สำหรับของที่ไม่มีเลข — สแกนแล้วเปิดฟอร์มแจ้งซ่อมพร้อมข้อมูล</p><div id="qd"><p class="mute">กำลังโหลด…</p></div>`);
  const d=await run(()=>api('qrList',{},{busy:false}));if(!d||S.page!=='qr')return;S._qr=d;
  $('qd').innerHTML=`<div class="card"><label class="f" for="qu" style="margin-top:0">หน่วยงาน</label><select id="qu"><option value="">ทั้งหมด</option>${uOpts('')}</select>
@@ -417,6 +463,7 @@ $('who').addEventListener('click',e=>{if(e.target.id==='li')loginMd(()=>{renderS
 $('mb').onclick=()=>$('side').classList.toggle('open');
 $('mx').onclick=closeMd;$('ov').onclick=e=>{if(e.target.id==='ov')closeMd()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMd();if(e.key==='Enter'&&e.target.id==='code'){saveRep();lookup(S.rep.code)}if(e.key==='Enter'&&e.target.id==='sc')openTicket($('sc').value.trim().toUpperCase())});
+$('main').addEventListener('input',e=>{if(e.target.id==='adq')drawAdmin()});
 $('main').addEventListener('change',e=>{if(e.target.id==='un'){saveRep();S.rep.ar='';R.report();return}if(e.target.id==='us'){S.unit=e.target.value;store.set('rd_unit',S.unit);R.unit()}});
 $('main').addEventListener('click',e=>{const g=s=>e.target.closest(s);let b;
  if(b=g('[data-mode]')){saveRep();S.rep.mode=b.dataset.mode;R.report();return}
@@ -428,6 +475,10 @@ $('main').addEventListener('click',e=>{const g=s=>e.target.closest(s);let b;
  if(b=g('[data-open]')){openTicket(b.dataset.open);return}
  if(e.target.id==='scb'){openTicket($('sc').value.trim().toUpperCase());return}
  if(e.target.id==='rok'){run(async()=>{await api('spareReceive',{name:$('rn').value.trim(),qty:$('rq').value,min:$('rm').value,unit:$('ru').value});toast('บันทึกรับเข้าแล้ว');R.stock()});return}
+ if(b=g('[data-at]')){S.at=b.dataset.at;R.admin();return}
+ if(b=g('[data-aded]')){admForm(b.dataset.aded);return}
+ if(e.target.id==='adadd'){admForm(null);return}
+ if(e.target.id==='adimp'){admImport();return}
  if(e.target.id==='pu'){printUse(S._use);return}
  if(e.target.id==='bload'){S.bfy=Number($('bfy').value);S.bm=Number($('bm').value);R.budget();return}
  if(e.target.id==='bsync'){run(async()=>{const d=await api('syncPlan');S.meta=await api('meta',{},{busy:false});toast(`ซิงก์แล้ว ${d.units} หน่วยงาน ${d.acts} กิจกรรม`)});return}
