@@ -131,13 +131,13 @@ td.r,th.r{text-align:right;white-space:nowrap}
 {
 // ====== ตั้งค่า: ใส่ URL ของ GAS Web App (ลงท้าย /exec) ======
 const API_URL = 'https://script.google.com/macros/s/AKfycbwSoOarqd_6tC0j7wqdwhel3s7TSF1lsbFhyjRKIZBjL_Y5FHX-Ri0E-KVkrA1xHgzS/exec';
-const VERSION = 'v0.8';
+const VERSION = 'v0.9';
 // ============================================================
 
 const CATS=[['ไฟฟ้า','<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>'],['ประปา / น้ำรั่ว','<path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z"/>'],['แอร์ / พัดลม','<rect x="3" y="4" width="18" height="8" rx="2"/><path d="M7 16v3M12 16v4M17 16v3"/>'],['ประตู / หน้าต่าง','<rect x="6" y="3" width="12" height="18" rx="1"/><circle cx="15" cy="12" r="1"/>'],['โต๊ะ / เก้าอี้ / เตียง','<path d="M7 3v9h10V3M5 12h14v3H5zM7 15v6M17 15v6"/>'],['อุปกรณ์สำนักงาน','<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'],['อื่น ๆ','<circle cx="6" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="18" cy="12" r="1.5"/>']];
 const ADV={2:'',3:'พิมพ์และลงนามแล้ว ส่งหัวหน้างาน',4:'หัวหน้างานลงนามแล้ว ส่งพ่อบ้าน',5:'พ่อบ้านลงนามแล้ว ส่ง ผอ.',6:'ผอ. อนุมัติแล้ว ส่งพัสดุจัดซื้อ',7:'ได้ของ/ตรวจรับแล้ว ส่งช่าง',8:'ซ่อมเสร็จ แจ้งหน่วยงาน'};
 const PAGES={report:'แจ้งซ่อม',unit:'งานของหน่วยงาน',queue:'งานของฉัน',docs:'สแกนเอกสาร',stock:'อะไหล่สำรอง',dash:'Dashboard ผู้บริหาร',budget:'ยืนยันยอดรายเดือน',qr:'พิมพ์ QR'};
-const ACCESS={queue:'*',docs:'*',stock:['tech','supply','dir','sys'],dash:['admin','sec','plan','dir','sys'],budget:['plan','admin','sec','dir','sys'],qr:['dir','sys']};
+const ACCESS={queue:'*',docs:'*',stock:['tech','supply','dir','sys'],dash:['admin','asec','sec','plan','dir','sys'],budget:['plan','admin','asec','sec','dir','sys'],qr:['dir','sys']};
 
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -192,14 +192,29 @@ function openMd(h){$('mc').innerHTML=h;$('ov').classList.add('on');$('mc').oncli
 function closeMd(){$('ov').classList.remove('on')}
 
 // ---------- ล็อกอิน ----------
-function loginMd(after){openMd(`<h2 style="margin-top:0">เข้าสู่ระบบ</h2>
- <label class="f" for="lu">ชื่อผู้ใช้</label><input type="text" id="lu" autocomplete="username" autocapitalize="none">
- <label class="f" for="lp">รหัสผ่าน</label><input type="password" id="lp" autocomplete="current-password">
- <label class="f" for="ln">PIN 4 หลัก</label><input type="password" id="ln" inputmode="numeric" maxlength="4">
- <div style="margin-top:16px"><button class="btn big" id="lok">เข้าสู่ระบบ</button></div><p class="note">ลืมรหัส ติดต่อผู้ดูแลระบบ · เครื่องนี้จะจำไว้ 7 วัน</p>`);
- $('mc').onclick=e=>{if(e.target.id!=='lok')return;run(async()=>{const d=await api('login',{username:$('lu').value,password:$('lp').value,pin:$('ln').value});
+function loginMd(after){const em=store.get('rd_email')||'';
+ openMd(`<h2 style="margin-top:0">เข้าสู่ระบบ</h2><div id="lstep"></div><p class="note">สำหรับช่าง พัสดุ หัวหน้างาน พ่อบ้าน เลขา และผู้บริหาร · ใช้ Gmail ที่แจ้งผู้ดูแลระบบไว้ · เครื่องนี้จะจำไว้ 30 วัน</p>`);
+ const step1=()=>{$('lstep').innerHTML=`<label class="f" for="le">Gmail ของคุณ</label><input type="text" id="le" inputmode="email" autocomplete="email" autocapitalize="none" placeholder="name@gmail.com" value="${esc(em)}">
+  <label class="chk" style="background:var(--blueS)"><input type="checkbox" id="lrem" ${store.get('rd_email_rem')==='0'?'':'checked'}><span>จำอีเมลนี้ไว้ในเครื่องนี้ (ครั้งหน้าไม่ต้องพิมพ์)</span></label>
+  <div style="margin-top:16px"><button class="btn big" id="lsend">ส่งรหัส OTP ไปที่อีเมล</button></div>`;setTimeout(()=>$('le')&&$('le').focus(),50)};
+ let email='',cd=null;
+ const step2=()=>{$('lstep').innerHTML=`<p>ส่งรหัส 6 หลักไปที่ <b>${esc(email)}</b> แล้ว<br><span class="mute">เปิดแอป Gmail ดูรหัส (ถ้าไม่เจอ ดูในโฟลเดอร์สแปม)</span></p>
+  <label class="f" for="lo6">รหัส OTP</label><input type="text" id="lo6" inputmode="numeric" autocomplete="one-time-code" maxlength="6" style="font-size:28px;letter-spacing:10px;text-align:center">
+  <div style="margin-top:16px"><button class="btn big" id="lok">เข้าสู่ระบบ</button></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn ghost sm" id="lre" disabled>ส่งรหัสใหม่ (60)</button><button class="btn ghost sm" id="lch">เปลี่ยนอีเมล</button></div>`;
+  let n=60;clearInterval(cd);cd=setInterval(()=>{const b=$('lre');if(!b){clearInterval(cd);return}n--;b.textContent=n>0?`ส่งรหัสใหม่ (${n})`:'ส่งรหัสใหม่';b.disabled=n>0;if(n<=0)clearInterval(cd)},1000);
+  setTimeout(()=>$('lo6')&&$('lo6').focus(),50)};
+ const send=()=>run(async()=>{email=($('le')?$('le').value:email).trim().toLowerCase();if(!email){toast('ใส่ Gmail',true);return}
+  const rem=$('lrem')?$('lrem').checked:store.get('rd_email_rem')!=='0';store.set('rd_email_rem',rem?'1':'0');store.set('rd_email',rem?email:null);
+  await api('otpRequest',{email});toast('ส่งรหัสแล้ว');step2()});
+ const verify=()=>run(async()=>{const code=$('lo6').value.trim();if(code.length!==6){toast('ใส่รหัส 6 หลัก',true);return}
+  const d=await api('otpVerify',{email,code});clearInterval(cd);
   S.token=d.token;S.user=d.user;store.set('rd_token',d.token);store.set('rd_user',JSON.stringify(d.user));closeMd();toast('สวัสดี '+d.user.name);cachedQueue();refreshQueue(0);
-  if(after)after();else go('queue')})}}
+  if(after)after();else go('queue')});
+ step1();
+ $('mc').onclick=e=>{const id=e.target.id;if(id==='lsend'||id==='lre')send();if(id==='lok')verify();if(id==='lch')step1()};
+ $('mc').oninput=e=>{if(e.target.id==='lo6'&&e.target.value.replace(/\D/g,'').length===6){e.target.value=e.target.value.replace(/\D/g,'');verify()}}}
+document.addEventListener('keydown',e=>{if(e.key!=='Enter')return;if(e.target.id==='le')$('lsend').click();if(e.target.id==='lo6')$('lok').click()});
 
 // ---------- ส่วนแสดงใบงาน ----------
 function stepBar(t){let h='';for(let i=0;i<t.steps;i++){const late=!t.done&&i===t.step&&isLate(t);h+=`<i class="${t.done||i<t.step?'d':i===t.step?(late?'l':'c'):''}"></i>`}return `<div class="steps">${h}</div>`}

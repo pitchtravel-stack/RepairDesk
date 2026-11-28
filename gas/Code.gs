@@ -1,7 +1,7 @@
 /**
  * RepairDesk — ระบบแจ้งซ่อม โรงพยาบาลร้องกวาง
  * Backend: Google Apps Script (Web App API) + Google Sheet
- * Version: v0.8 (ทดลองใช้หน้างาน)
+ * Version: v0.9 (ทดลองใช้หน้างาน)
  *
  * ติดตั้ง: ดู README.md
  *  1) สร้าง Google Sheet ใหม่ → ส่วนขยาย → Apps Script → วางไฟล์นี้
@@ -9,12 +9,13 @@
  *  3) Deploy เป็น Web app: Execute as = Me, Who has access = Anyone
  */
 
-const VERSION = 'v0.8';
+const VERSION = 'v0.9';
 
 // ---------- โครงสร้างข้อมูล ----------
 const SHEETS = {
   Config:   ['key', 'value', 'note'],
-  Users:    ['username', 'name', 'role', 'unit', 'passHash', 'salt', 'pinHash', 'active', 'tgChatId'],
+  // เข้าสู่ระบบด้วย Gmail + OTP — ไม่เก็บรหัสผ่าน
+  Users:    ['email', 'name', 'role', 'unit', 'active', 'tgChatId'],
   Units:    ['code', 'unit'],
   Assets:   ['assetNo', 'name', 'unit', 'room'],
   Rooms:    ['code', 'unit', 'room'],
@@ -42,11 +43,11 @@ const STEPS = {
   D: ['แจ้งซ่อม', 'ช่างตรวจ', 'เสนอจำหน่าย/ขอทดแทน']
 };
 // บทบาทที่ทำขั้นนั้นได้ (dir และ sys ทำได้ทุกขั้น)
-const STEP_ROLE = { 1: ['tech'], 2: ['plan'], 3: ['supply'], 4: ['head'], 5: ['admin'], 6: ['sec'], 7: ['supply'], 8: ['tech'] };
+const STEP_ROLE = { 1: ['tech'], 2: ['plan'], 3: ['supply'], 4: ['head'], 5: ['admin', 'asec'], 6: ['sec'], 7: ['supply'], 8: ['tech'] };
 const DOC_STEPS = [3, 4, 5, 6, 7];            // ขั้นที่กระดาษเดิน — โต๊ะถัดไปสแกนรับแทนได้
 const DEFAULT_SLA = { 1: 1, 2: 2, 3: 2, 4: 1, 5: 1, 6: 1, 7: 7, 8: 3 };
 const ROLE_NAME = { tech: 'ช่าง', plan: 'งานยุทธศาสตร์', supply: 'งานพัสดุ', head: 'หัวหน้างาน',
-                    admin: 'พ่อบ้าน (หัวหน้าบริหาร)', sec: 'เลขา ผอ.', dir: 'ผอ.', sys: 'ผู้ดูแลระบบ' };
+                    admin: 'พ่อบ้าน (หัวหน้าบริหาร)', asec: 'เลขาพ่อบ้าน', sec: 'เลขา ผอ.', dir: 'ผอ.', sys: 'ผู้ดูแลระบบ' };
 
 // ---------- ติดตั้งครั้งแรก ----------
 function setup() {
@@ -98,31 +99,43 @@ function setup() {
   }
   const users = sheet_('Users');
   if (users.getLastRow() === 1) {
-    users.appendRow(['admin', 'ผู้ดูแลระบบ', 'sys', '', '', '', '', 'TRUE', '']);
-    setPassword_('admin', 'repair2569', '1234');
+    users.appendRow([myEmail_(), 'ผู้ดูแลระบบ', 'sys', '', 'TRUE', '']);
   }
   installTrigger_();
   try { syncPlan(); } catch (e) { Logger.log('ยังซิงก์แผนไม่ได้: ' + e.message); }
-  SpreadsheetApp.getUi && safeAlert_('ติดตั้งเสร็จ\nผู้ใช้เริ่มต้น: admin / รหัสผ่าน repair2569 / PIN 1234\nเปลี่ยนรหัสทันทีที่เมนู RepairDesk');
+  SpreadsheetApp.getUi && safeAlert_('ติดตั้งเสร็จ\nผู้ดูแลระบบ: ' + myEmail_() + '\nเข้าสู่ระบบด้วย Gmail นี้ แล้วรับรหัส OTP ทางอีเมล');
 }
 
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('RepairDesk')
-    .addItem('ตั้งรหัสผ่าน/PIN ผู้ใช้', 'menuSetPassword')
+    .addItem('ย้ายชีต Users เป็นแบบ Gmail + OTP (ทำครั้งเดียว)', 'migrateToOtp')
+    .addItem('ทดสอบส่งอีเมล OTP', 'menuTestOtp')
     .addItem('ทดสอบส่ง Telegram', 'menuTestTelegram')
     .addItem('ซิงก์แผนเงินบำรุงตอนนี้', 'syncPlan')
     .addItem('ส่งสรุปงานค้างตอนนี้', 'checkOverdue')
     .addToUi();
 }
 
-function menuSetPassword() {
-  const ui = SpreadsheetApp.getUi();
-  const u = ui.prompt('ชื่อผู้ใช้ (username) ที่มีในชีต Users').getResponseText().trim();
-  if (!u) return;
-  const p = ui.prompt('รหัสผ่านใหม่ (อย่างน้อย 6 ตัว)').getResponseText();
-  const n = ui.prompt('PIN 4 หลัก').getResponseText().trim();
-  if (p.length < 6 || !/^\d{4}$/.test(n)) { ui.alert('รหัสผ่านต้องยาว 6 ตัวขึ้นไป และ PIN ต้องเป็นตัวเลข 4 หลัก'); return; }
-  ui.alert(setPassword_(u, p, n) ? 'ตั้งรหัสให้ ' + u + ' แล้ว' : 'ไม่พบผู้ใช้ ' + u);
+// ใช้กับชีตที่ติดตั้งก่อน v0.9 (username/รหัสผ่าน/PIN) → เปลี่ยนเป็น email และลบคอลัมน์รหัสผ่าน
+function migrateToOtp() {
+  const sh = sheet_('Users'), v = sh.getDataRange().getValues(), h = v[0].map(String);
+  if (h.indexOf('email') >= 0 && h.indexOf('passHash') < 0) { safeAlert_('ชีต Users เป็นแบบ Gmail + OTP อยู่แล้ว'); return; }
+  const col = k => h.indexOf(k);
+  const out = [SHEETS.Users].concat(v.slice(1).filter(r => r.some(String)).map(r => {
+    let em = String(r[col('email') >= 0 ? col('email') : col('username')] || '').trim();
+    if (em === 'admin') em = myEmail_();
+    return [em, r[col('name')], r[col('role')], r[col('unit')], r[col('active')], r[col('tgChatId')]];
+  }));
+  sh.clear();
+  sh.getRange(1, 1, out.length, SHEETS.Users.length).setValues(out);
+  sh.getRange(1, 1, 1, SHEETS.Users.length).setFontWeight('bold');
+  invalidate_('Users');
+  safeAlert_('ย้ายแล้ว ' + (out.length - 1) + ' ผู้ใช้\nตรวจคอลัมน์ email ให้เป็น Gmail จริงของแต่ละคน (ผู้ใช้ admin เดิมถูกเปลี่ยนเป็น ' + myEmail_() + ')');
+}
+function menuTestOtp() {
+  const em = myEmail_();
+  sendOtpMail_(em, '000000');
+  safeAlert_('ส่งอีเมลทดสอบไปที่ ' + em + ' แล้ว (โควตาอีเมลวันนี้เหลือ ' + MailApp.getRemainingDailyQuota() + ')');
 }
 
 function menuTestTelegram() {
@@ -180,7 +193,8 @@ const PUBLIC = {
     const t = findTicket_(req.id);
     return t ? publicTicket_(t) : null;
   },
-  login: (req) => login_(req),
+  otpRequest: (req) => otpRequest_(req),
+  otpVerify: (req) => otpVerify_(req),
   // โหลดครั้งเดียวตอนเปิดหน้าเว็บ: meta + ผู้ใช้ + งานของฉัน (ลดจำนวนรอบเรียก)
   boot: (req) => {
     const meta = PUBLIC.meta(req), user = req.token ? auth_(req.token) : null;
@@ -202,7 +216,7 @@ const PRIVATE = {
   },
   techResult: (req, u) => techResult_(req, u),
   acts: (req, u) => { need_(u, ['plan']); return actStats_(req.all ? '' : String(req.unitCode || '')); },
-  monthView: (req, u) => { need_(u, ['plan', 'admin', 'sec']); return monthView_(Number(req.fy), Number(req.m)); },
+  monthView: (req, u) => { need_(u, ['plan', 'admin', 'asec', 'sec']); return monthView_(Number(req.fy), Number(req.m)); },
   monthConfirm: (req, u) => { need_(u, ['plan']); return monthConfirm_(Number(req.fy), Number(req.m), u); },
   syncPlan: (req, u) => { need_(u, ['plan']); return syncPlan(); },
   advance: (req, u) => advance_(req, u),
@@ -232,7 +246,7 @@ const PRIVATE = {
     return true;
   },
   dash: (req, u) => {
-    need_(u, ['admin', 'sec', 'plan']);
+    need_(u, ['admin', 'asec', 'sec', 'plan']);
     const c = CacheService.getScriptCache(), hit = c.get('dash:' + dataVer_());
     if (hit) return JSON.parse(hit);
     const d = dash_();
@@ -702,28 +716,61 @@ function sendTelegram_(chatId, text) {
   } catch (e) { return false; }
 }
 
-// ---------- ล็อกอิน ----------
-function login_(req) {
-  const un = String(req.username || '').trim().toLowerCase();
-  const cache = CacheService.getScriptCache(), k = 'fail_' + un;
-  const fails = Number(cache.get(k) || 0);
-  if (fails >= 5) throw new Error('ใส่รหัสผิดหลายครั้ง รอ 15 นาที');
-  const u = rows_('Users').find(r => String(r.username).toLowerCase() === un && truthy_(r.active));
-  const ok = u && u.passHash && hash_(String(req.password || ''), u.salt) === u.passHash &&
-             hash_(String(req.pin || ''), u.salt) === u.pinHash;
-  if (!ok) { cache.put(k, String(fails + 1), 900); throw new Error('ชื่อผู้ใช้ รหัสผ่าน หรือ PIN ไม่ถูกต้อง'); }
-  cache.remove(k);
-  log_(u.username, 'login', '');
-  const exp = Date.now() + 7 * 864e5;
-  return { token: sign_(u.username + '|' + exp), user: safeUser_(u) };
+// ---------- ล็อกอิน: Gmail + OTP ----------
+const OTP_TTL = 600, OTP_COOLDOWN = 60, OTP_TRIES = 5, LOGIN_DAYS = 30;
+function myEmail_() { try { return Session.getEffectiveUser().getEmail() || ''; } catch (e) { return ''; } }
+function emailOf_(r) { return String(r.email || r.username || '').trim().toLowerCase(); }
+function findUser_(email) { return rows_('Users').find(r => emailOf_(r) === email && truthy_(r.active)); }
+function otpRequest_(req) {
+  const email = String(req.email || '').trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('ใส่อีเมลให้ถูกต้อง');
+  const u = findUser_(email);
+  if (!u) throw new Error('อีเมลนี้ยังไม่มีสิทธิ์ใช้งาน — แจ้งผู้ดูแลระบบให้เพิ่มในชีต Users');
+  const c = CacheService.getScriptCache();
+  if (c.get('otpcd:' + email)) throw new Error('เพิ่งส่งรหัสไป รอ 1 นาทีแล้วกดส่งใหม่');
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  const salt = Utilities.getUuid();
+  c.put('otp:' + email, JSON.stringify({ h: hash_(code, salt), salt, tries: 0 }), OTP_TTL);
+  c.put('otpcd:' + email, '1', OTP_COOLDOWN);
+  sendOtpMail_(email, code);
+  log_(email, 'otpRequest', '');
+  return { sent: true, ttlMin: OTP_TTL / 60 };
+}
+function sendOtpMail_(email, code) {
+  const h = cfg_('hospital') || 'โรงพยาบาล';
+  MailApp.sendEmail({
+    to: email, name: 'RepairDesk ' + h, subject: 'รหัสเข้าสู่ระบบแจ้งซ่อม: ' + code,
+    body: 'รหัส OTP ของคุณคือ ' + code + '\nใช้ได้ภายใน ' + (OTP_TTL / 60) + ' นาที\nถ้าไม่ได้ขอรหัสนี้ ไม่ต้องทำอะไร',
+    htmlBody: '<div style="font-family:Sarabun,Tahoma,sans-serif;font-size:16px">รหัสเข้าสู่ระบบแจ้งซ่อม ' + h +
+      '<div style="font-size:36px;font-weight:700;letter-spacing:8px;margin:12px 0">' + code + '</div>ใช้ได้ภายใน ' + (OTP_TTL / 60) +
+      ' นาที · ถ้าไม่ได้ขอรหัสนี้ ไม่ต้องทำอะไร</div>'
+  });
+}
+function otpVerify_(req) {
+  const email = String(req.email || '').trim().toLowerCase(), code = String(req.code || '').replace(/\D/g, '');
+  const c = CacheService.getScriptCache(), raw = c.get('otp:' + email);
+  if (!raw) throw new Error('รหัสหมดอายุ หรือยังไม่ได้ขอรหัส — กดส่งรหัสใหม่');
+  const o = JSON.parse(raw);
+  if (hash_(code, o.salt) !== o.h) {
+    o.tries++;
+    if (o.tries >= OTP_TRIES) { c.remove('otp:' + email); throw new Error('ใส่รหัสผิดหลายครั้ง — กดส่งรหัสใหม่'); }
+    c.put('otp:' + email, JSON.stringify(o), OTP_TTL);
+    throw new Error('รหัสไม่ถูกต้อง (เหลือ ' + (OTP_TRIES - o.tries) + ' ครั้ง)');
+  }
+  c.remove('otp:' + email);
+  const u = findUser_(email);
+  if (!u) throw new Error('อีเมลนี้ไม่มีสิทธิ์ใช้งาน');
+  log_(email, 'login', 'OTP');
+  const exp = Date.now() + LOGIN_DAYS * 864e5;
+  return { token: sign_(email + '|' + exp), user: safeUser_(u) };
 }
 function auth_(token) {
   if (!token) return null;
   const [body, sig] = String(token).split('.');
   if (!body || sig !== hmac_(body)) return null;
-  const [un, exp] = Utilities.newBlob(Utilities.base64DecodeWebSafe(body)).getDataAsString().split('|');
+  const [em, exp] = Utilities.newBlob(Utilities.base64DecodeWebSafe(body)).getDataAsString().split('|');
   if (Date.now() > Number(exp)) return null;
-  const u = rows_('Users').find(r => r.username === un && truthy_(r.active));
+  const u = findUser_(String(em).toLowerCase());
   return u ? safeUser_(u) : null;
 }
 function sign_(s) { const b = Utilities.base64EncodeWebSafe(s); return b + '.' + hmac_(b); }
@@ -734,19 +781,7 @@ function hmac_(s) {
 function hash_(s, salt) {
   return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + '|' + s, Utilities.Charset.UTF_8));
 }
-function setPassword_(username, pass, pin) {
-  invalidate_('Users');
-  const sh = sheet_('Users'), data = rows_('Users');
-  const i = data.findIndex(r => String(r.username).toLowerCase() === String(username).toLowerCase());
-  if (i < 0) return false;
-  const salt = Utilities.getUuid(), c = SHEETS.Users;
-  sh.getRange(i + 2, c.indexOf('passHash') + 1).setValue(hash_(pass, salt));
-  sh.getRange(i + 2, c.indexOf('salt') + 1).setValue(salt);
-  sh.getRange(i + 2, c.indexOf('pinHash') + 1).setValue(hash_(pin, salt));
-  invalidate_('Users');
-  return true;
-}
-function safeUser_(u) { return { username: u.username, name: u.name, role: u.role, unit: u.unit, roleName: ROLE_NAME[u.role] || u.role }; }
+function safeUser_(u) { return { username: emailOf_(u), email: emailOf_(u), name: u.name, role: u.role, unit: u.unit, roleName: ROLE_NAME[u.role] || u.role }; }
 function need_(u, roles) {
   if (u.role === 'sys' || u.role === 'dir' || roles.includes(u.role)) return;
   throw new Error('บทบาทของคุณใช้เมนูนี้ไม่ได้');
