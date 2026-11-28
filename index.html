@@ -158,6 +158,9 @@ async function api(action,payload={},opt={}){
  if(opt.busy!==false)$('busy').classList.add('on');else{S.bg=(S.bg||0)+1;$('sync').classList.add('on')}
  try{const r=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({action,token:S.token,...payload})});
   const j=await r.json();
+  if(j.version&&j.version!==VERSION&&!S.vwarn){S.vwarn=1;const w=document.createElement('div');w.className='warn';w.style.cssText='position:fixed;left:12px;right:12px;bottom:70px;z-index:45;box-shadow:0 4px 18px #0003';
+   w.innerHTML=`<b>หลังบ้าน (GAS) ยังเป็น ${esc(j.version)} แต่หน้าเว็บเป็น ${VERSION}</b><br>บางเมนูจะใช้ไม่ได้จนกว่า IT จะวาง Code.gs ใหม่ แล้ว Deploy → จัดการการทำให้ใช้งานได้ → แก้ไข → เวอร์ชันใหม่ <button class="btn sm" style="margin-left:8px" onclick="this.parentNode.remove()">ปิด</button>`;document.body.appendChild(w)}
+  if(!j.ok&&/^ไม่รู้จักคำสั่ง/.test(j.error||''))throw new Error('หลังบ้านยังไม่ได้อัปเดตเป็น '+VERSION+' — ต้อง Deploy Code.gs เวอร์ชันใหม่');
   if(!j.ok){if(j.auth===false){logout(true)}throw new Error(j.error||'เกิดข้อผิดพลาด')}
   return j.data}
  finally{$('busy').classList.remove('on');if(opt.busy===false&&!--S.bg)$('sync').classList.remove('on')}}
