@@ -1,7 +1,7 @@
 /**
  * RepairDesk — ระบบแจ้งซ่อม โรงพยาบาลร้องกวาง
  * Backend: Google Apps Script (Web App API) + Google Sheet
- * Version: v0.10 (ทดลองใช้หน้างาน)
+ * Version: v0.11 (ทดลองใช้หน้างาน)
  *
  * ติดตั้ง: ดู README.md
  *  1) สร้าง Google Sheet ใหม่ → ส่วนขยาย → Apps Script → วางไฟล์นี้
@@ -9,7 +9,7 @@
  *  3) Deploy เป็น Web app: Execute as = Me, Who has access = Anyone
  */
 
-const VERSION = 'v0.10';
+const VERSION = 'v0.11';
 
 // ---------- โครงสร้างข้อมูล ----------
 const SHEETS = {
@@ -21,7 +21,7 @@ const SHEETS = {
   Rooms:    ['code', 'unit', 'room'],
   Tickets:  ['id', 'createdAt', 'unit', 'room', 'assetNo', 'what', 'cat', 'detail', 'reporter', 'tel', 'urgent',
              'track', 'step', 'kind', 'techResult', 'total', 'stepAt', 'closedAt', 'photoUrl', 'budgetNote', 'pdfUrl', 'unitCode',
-             'actCode', 'actName', 'actual', 'area'],
+             'actCode', 'actName', 'actual', 'area', 'cancelled', 'cancelReason'],
   Items:    ['ticketId', 'name', 'qty', 'price'],
   History:  ['ticketId', 'at', 'step', 'stepName', 'by', 'action', 'note'],
   Spares:   ['name', 'qty', 'min', 'unit'],
@@ -211,6 +211,7 @@ const PRIVATE = {
     if (!t) throw new Error('ไม่พบเลขงาน ' + req.id);
     const f = fullTicket_(t);
     f.can = canAct_(u, t);
+    f.canCancel = canCancel_(u, t);
     if (Number(t.step) === 2) f.acts = actStats_(codeOf_(t));
     return f;
   },
@@ -224,6 +225,7 @@ const PRIVATE = {
   adminDelete: (req, u) => { need_(u, []); return adminDelete_(req.sheet, req.key, u); },
   adminImport: (req, u) => { need_(u, []); return adminImport_(req.sheet, req.rows || [], u); },
   advance: (req, u) => advance_(req, u),
+  cancel: (req, u) => cancel_(req, u),
   spares: () => ({ list: rows_('Spares'), use: rows_('SpareUse').filter(r => !r.reportedAt).reverse() }),
   spareReceive: (req, u) => {
     need_(u, ['tech', 'supply']);
@@ -411,6 +413,43 @@ function advance_(req, u) {
   return publicTicket_(nt);
 }
 
+// ---------- ไม่อนุมัติ / ยกเลิกใบ (ผอ., sys · เลขา ผอ. เฉพาะขั้น ผอ. อนุมัติ) ----------
+function canCancel_(u, t) {
+  if (isDone_(t)) return false;
+  if (rows_('Ledger').some(l => l.ticketId === t.id && l.status === 'actual')) return false;   // จ่ายจริงแล้ว
+  if (u.role === 'dir' || u.role === 'sys') return true;
+  return u.role === 'sec' && t.track === 'B' && Number(t.step) === 6;
+}
+function cancel_(req, u) {
+  const t = findTicket_(req.id);
+  if (!t) throw new Error('ไม่พบเลขงาน');
+  if (isDone_(t)) throw new Error('ใบนี้ปิดไปแล้ว');
+  if (!canCancel_(u, t)) throw new Error(rows_('Ledger').some(l => l.ticketId === t.id && l.status === 'actual') ? 'จ่ายเงินจริงแล้ว ยกเลิกไม่ได้' : 'คุณยกเลิกใบนี้ไม่ได้');
+  const reason = clip_(req.reason, 500);
+  if (!reason) throw new Error('ใส่เหตุผล');
+  const label = req.kind === 'reject' ? 'ไม่อนุมัติ' : 'ยกเลิก';
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  let freed = 0;
+  try {
+    const now = new Date(), s = Number(t.step);
+    // คืนงบที่จองไว้
+    const sh = sheet_('Ledger'), L = rows_('Ledger'), c = SHEETS.Ledger;
+    L.forEach((l, i) => { if (l.ticketId === t.id && l.status === 'reserve') {
+      sh.getRange(i + 2, c.indexOf('status') + 1).setValue('cancel');
+      sh.getRange(i + 2, c.indexOf('note') + 1).setValue(label + ': ' + reason);
+      freed += num_(l.estAmount); } });
+    invalidate_('Ledger');
+    setTicket_(t.id, { cancelled: label, cancelReason: reason, closedAt: now, stepAt: now });
+    hist_(t.id, s, label, u.name, req.kind === 'reject' ? 'reject' : 'cancel', reason + (freed ? ' · คืนงบที่จอง ' + freed.toLocaleString() + ' บาท' : ''));
+  } finally { lock.releaseLock(); }
+  log_(u.username, 'cancel', t.id + ' ' + label);
+  const nt = findTicket_(t.id);
+  rows_('Users').filter(x => truthy_(x.active) && x.tgChatId && (x.role === 'admin' ||
+    (x.role === 'head' && unitCodeAny_(x.unit) === codeOf_(nt))))
+    .forEach(x => sendTelegram_(x.tgChatId, `RepairDesk ${nt.id}\n${nt.what} (${nt.unit})\n${label}: ${reason}` + link_(nt.id)));
+  return Object.assign(publicTicket_(nt), { freed });
+}
+
 // u ทำอะไรกับใบนี้ได้บ้าง: 'act' = ทำขั้นปัจจุบัน, 'receive' = โต๊ะถัดไปสแกนรับแทน
 function canAct_(u, t) {
   if (isDone_(t)) return [];
@@ -430,6 +469,7 @@ function roleFits_(u, s, t) {
   return true;
 }
 function isDone_(t) {
+  if (t.cancelled) return true;
   const tr = t.track;
   if (!tr) return false;
   return Number(t.step) >= STEPS[tr].length - 1;
@@ -904,17 +944,19 @@ function queue_(u) {
   return rows_('Tickets').filter(t => canAct_(u, t).length).map(t => {
     const f = fullTicket_(t);
     f.can = canAct_(u, t);
+    f.canCancel = canCancel_(u, t);
     if (Number(t.step) === 2 && t.track === 'B') f.acts = actStats_(codeOf_(t));
     return f;
   });
 }
 function stepsOf_(t) { return STEPS[t.track || 'B']; }
-function stepName_(t) { return isDone_(t) ? 'เสร็จแล้ว' : stepsOf_(t)[Number(t.step)]; }
+function stepName_(t) { return t.cancelled ? String(t.cancelled) : isDone_(t) ? 'เสร็จแล้ว' : stepsOf_(t)[Number(t.step)]; }
 function publicTicket_(t) {
   return {
     id: t.id, createdAt: iso_(t.createdAt), unit: t.unit, unitCode: codeOf_(t), actCode: t.actCode || '', actName: t.actName || '', room: t.room, area: areaOf_(t), assetNo: t.assetNo, what: t.what, cat: t.cat,
     detail: t.detail, urgent: truthy_(t.urgent), track: t.track, step: Number(t.step), stepName: stepName_(t),
-    stepAt: iso_(t.stepAt), done: isDone_(t), closedAt: iso_(t.closedAt), steps: stepsOf_(t).length
+    stepAt: iso_(t.stepAt), done: isDone_(t), closedAt: iso_(t.closedAt), steps: stepsOf_(t).length,
+    cancelled: t.cancelled || '', cancelReason: t.cancelReason || ''
   };
 }
 function fullTicket_(t) {

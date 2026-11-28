@@ -131,7 +131,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
 {
 // ====== ตั้งค่า: ใส่ URL ของ GAS Web App (ลงท้าย /exec) ======
 const API_URL = 'https://script.google.com/macros/s/AKfycbwSoOarqd_6tC0j7wqdwhel3s7TSF1lsbFhyjRKIZBjL_Y5FHX-Ri0E-KVkrA1xHgzS/exec';
-const VERSION = 'v0.10';
+const VERSION = 'v0.11';
 // ============================================================
 
 const CATS=[['ไฟฟ้า','<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>'],['ประปา / น้ำรั่ว','<path d="M12 3s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z"/>'],['แอร์ / พัดลม','<rect x="3" y="4" width="18" height="8" rx="2"/><path d="M7 16v3M12 16v4M17 16v3"/>'],['ประตู / หน้าต่าง','<rect x="6" y="3" width="12" height="18" rx="1"/><circle cx="15" cy="12" r="1"/>'],['โต๊ะ / เก้าอี้ / เตียง','<path d="M7 3v9h10V3M5 12h14v3H5zM7 15v6M17 15v6"/>'],['อุปกรณ์สำนักงาน','<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'],['อื่น ๆ','<circle cx="6" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="18" cy="12" r="1.5"/>']];
@@ -217,11 +217,11 @@ function loginMd(after){const em=store.get('rd_email')||'';
 document.addEventListener('keydown',e=>{if(e.key!=='Enter')return;if(e.target.id==='le')$('lsend').click();if(e.target.id==='lo6')$('lok').click()});
 
 // ---------- ส่วนแสดงใบงาน ----------
-function stepBar(t){let h='';for(let i=0;i<t.steps;i++){const late=!t.done&&i===t.step&&isLate(t);h+=`<i class="${t.done||i<t.step?'d':i===t.step?(late?'l':'c'):''}"></i>`}return `<div class="steps">${h}</div>`}
+function stepBar(t){let h='';if(t.cancelled)return `<div class="steps">${'<i class="l"></i>'.repeat(t.steps)}</div>`;for(let i=0;i<t.steps;i++){const late=!t.done&&i===t.step&&isLate(t);h+=`<i class="${t.done||i<t.step?'d':i===t.step?(late?'l':'c'):''}"></i>`}return `<div class="steps">${h}</div>`}
 const isLate=t=>!t.done&&S.meta&&S.meta.sla[t.step]!=null&&days(t.stepAt)>S.meta.sla[t.step];
-function card(t){return `<div class="card tk" data-open="${esc(t.id)}"><div class="hd"><span class="id">${esc(t.id)}</span><b>${esc(t.what)}</b>${t.urgent?'<span class="pill o">เร่งด่วน</span>':''}${t.track==='A'?'<span class="pill g">ใช้อะไหล่สำรอง</span>':''}</div>
+function card(t){return `<div class="card tk" data-open="${esc(t.id)}"><div class="hd"><span class="id">${esc(t.id)}</span><b>${esc(t.what)}</b>${t.urgent?'<span class="pill o">เร่งด่วน</span>':''}${t.track==='A'?'<span class="pill g">ใช้อะไหล่สำรอง</span>':''}${t.cancelled?`<span class="pill o">${esc(t.cancelled)}</span>`:''}</div>
  <div class="mute">${esc(t.unit)} · <b>${esc(t.area)}</b>${t.room&&t.room!==t.area?' · '+esc(t.room):''}${t.assetNo?' · '+esc(t.assetNo):''} · แจ้ง ${fd(t.createdAt)}</div>${stepBar(t)}
- <div>ตอนนี้: <b>${esc(t.stepName)}</b> ${t.done?'':`<span class="pill ${isLate(t)?'o':''}">${days(t.stepAt)} วัน${isLate(t)?' · เกินกำหนด':''}</span>`}</div></div>`}
+ <div>ตอนนี้: <b>${esc(t.stepName)}</b>${t.cancelled&&t.cancelReason?` <span class="mute">— ${esc(t.cancelReason)}</span>`:''} ${t.done?'':`<span class="pill ${isLate(t)?'o':''}">${days(t.stepAt)} วัน${isLate(t)?' · เกินกำหนด':''}</span>`}</div></div>`}
 
 async function openTicket(id){
  if(!S.user){const t=await run(()=>api('ticketPublic',{id}));if(t===undefined)return;
@@ -243,6 +243,7 @@ function ticketMd(t){const s=t.step,act=t.can.includes('act'),rcv=t.can.includes
  else if(rcv)A=`<div class="warn">ระบบยังเห็นใบนี้อยู่ที่ "${esc(t.stepName)}" ถ้ากระดาษมาถึงโต๊ะคุณแล้ว กดรับได้เลย</div><button class="btn big" data-adv="1">รับเรื่องที่โต๊ะนี้</button>`;
  const extra=[];if(t.track==='B'&&s>=3)extra.push(`<button class="btn ghost sm" id="prt">พิมพ์รายงานขอ${esc(t.kind||'ซื้อ')}</button>`);
  if(t.track==='B'&&s>=7&&['supply','dir','sys'].includes(S.user.role))extra.push(`<label class="btn ghost sm">แนบ PDF เอกสารที่เซ็นครบ<input type="file" id="pdf" accept="application/pdf" hidden></label>`);
+ if(t.canCancel)extra.push(`<button class="btn ghost sm" id="tcan" style="color:var(--org);border-color:var(--org)">${S.user.role==='sec'?'ผอ. ไม่อนุมัติ':'ไม่อนุมัติ / ยกเลิกใบ'}</button>`);
  if(t.pdfUrl)extra.push(`<a class="btn ghost sm" href="${esc(t.pdfUrl)}" target="_blank" rel="noopener">เปิด PDF ที่แนบ</a>`);
  if(t.photoUrl)extra.push(`<a class="btn ghost sm" href="${esc(t.photoUrl)}" target="_blank" rel="noopener">ดูรูปที่แจ้ง</a>`);
  openMd(`<h2 style="margin-top:0;padding-right:40px">${esc(t.id)} · ${esc(t.what)}</h2>
@@ -263,7 +264,8 @@ function ticketMd(t){const s=t.step,act=t.can.includes('act'),rcv=t.can.includes
   if(e.target.id==='ain'){const r=document.querySelector('input[name=act]:checked');if(!r){toast('เลือกกิจกรรมก่อน',true);return}quick(t,'advance',{decision:'in',actCode:r.value},'ตัดงบ '+r.value+' แล้ว');return}
   if(e.target.id==='a7'){if(!(Number($('actv').value)>0)){toast('ใส่ยอดจ่ายจริง',true);return}quick(t,'advance',{actual:$('actv').value,paidDate:$('paid').value});return}
   if(e.target.id==='pok'){if(!$('psrc').value.trim()){toast('ระบุแหล่งเงิน/เหตุผล',true);return}quick(t,'advance',{decision:'out',note:$('psrc').value});return}
-  if(e.target.id==='prt'){printPaper(t);return}};
+  if(e.target.id==='prt'){printPaper(t);return}
+  if(e.target.id==='tcan'){cancelMd(t);return}};
  const pdf=$('pdf');if(pdf)pdf.onchange=()=>{const f=pdf.files[0];if(!f)return;if(f.size>5e6){toast('ไฟล์ใหญ่เกิน 5 MB',true);return}
   const r=new FileReader();r.onload=()=>run(async()=>{await api('attachPdf',{id:t.id,file:r.result});toast('แนบ PDF แล้ว');openTicket(t.id)});r.readAsDataURL(f)};
 }
@@ -277,6 +279,15 @@ function drawActs(t){const all=$('actall').checked,q=($('actq').value||'').trim(
   <span class="meter" style="margin:6px 0"><i style="width:${pct(a.actual)}%;background:#64748b"></i><i style="width:${pct(a.reserved)}%;background:#94a3b8"></i><i style="width:${pct(t.total)}%;background:${after>=0?'var(--blue)':'var(--org)'}"></i></span>
   <span class="mute">ทั้งปี ${baht(a.amount)} · ใช้จริงในแผน ${baht(a.usedPlan)}${a.pending?' · ซ่อมรอยืนยัน '+baht(a.pending):''} · จองอยู่ ${baht(a.reserved)} · แผนถึงเดือนนี้ ${baht(a.planToDate)}<br><b style="color:${after>=0?'var(--ok)':'var(--org)'}">${after>=0?'คงเหลือหลังใบนี้ '+baht(after):'เกินแผน '+baht(-after)}</b></span></span></label>`}).join('')
   ||`<p class="mute">${list.length?'ไม่พบกิจกรรมที่ค้นหา':'หน่วยงานนี้ไม่มีกิจกรรมในแผน — ติ๊ก "แสดงทุกหน่วยงาน" (เช่น งบซ่อมกลาง) หรือเลือกนอกแผน'}</p>`}
+
+function cancelMd(t){const sec=S.user.role==='sec';
+ openMd(`<h2 style="margin-top:0">${sec?'ผอ. ไม่อนุมัติ':'ไม่อนุมัติ / ยกเลิกใบ'} · ${esc(t.id)}</h2><p class="mute">${esc(t.what)} · ${esc(t.unit)}${t.total?' · '+baht(t.total):''}</p>
+ ${sec?'':`<div class="tabs"><button class="tab on" data-ck="reject">ไม่อนุมัติ</button><button class="tab" data-ck="cancel">ยกเลิก (แจ้งซ้ำ / ซ่อมแล้ว / ไม่ต้องซ่อม)</button></div>`}
+ <label class="f" for="crs">เหตุผล (หน่วยงานจะเห็นข้อความนี้)</label><textarea id="crs" placeholder="เช่น ให้ใช้เครื่องสำรองไปก่อน รอของบปีหน้า"></textarea>
+ <p class="note">ใบจะปิดทันที${t.track==='B'&&t.step>=3?' และคืนงบที่จองไว้ในกิจกรรม'+(t.actCode?' '+esc(t.actCode):''):''} · แจ้ง Telegram หัวหน้างานและพ่อบ้าน</p>
+ <button class="btn big org" id="cok">ยืนยัน</button>`);let kind='reject';
+ $('mc').onclick=e=>{const k=e.target.closest('[data-ck]');if(k){kind=k.dataset.ck;document.querySelectorAll('[data-ck]').forEach(b=>b.classList.toggle('on',b===k));return}
+  if(e.target.id==='cok'){const reason=$('crs').value.trim();if(!reason){toast('ใส่เหตุผล',true);return}quick(t,'cancel',{kind,reason},kind==='reject'?'ไม่อนุมัติแล้ว':'ยกเลิกแล้ว')}}}
 
 // ---------- ฟอร์มช่าง ----------
 async function formA(t){const sp=S.c.stock||await run(()=>api('spares'));if(!sp)return;S.c.stock=sp;const pick={};
