@@ -44,7 +44,7 @@ RepairDesk/
    ```
    ใส่ URL `/exec` ที่ได้จากข้อ 2.5
 3. ไปที่ **Settings → Pages → Branch: main / (root)** แล้วกด Save
-4. จะได้ URL หน้าเว็บ เช่น `https://pitchtravel-stack.github.io/RepairDesk/`
+4. จะได้ URL หน้าเว็บ เช่น `https://pitchtravel-stack.github.io/repairdesk/`
 5. นำ URL นี้ไปใส่ที่ชีต **Config** แถว `webUrl` ระบบจะใช้สร้างลิงก์ในข้อความ Telegram
 
 > **ห้ามใส่** token, รหัสผ่าน หรือ ID ของ Sheet ใน index.html เพราะโค้ดบน GitHub เปิดให้คนอื่นเห็นได้
