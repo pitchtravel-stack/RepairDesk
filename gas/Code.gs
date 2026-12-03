@@ -1,7 +1,7 @@
 /**
  * RepairDesk — ระบบแจ้งซ่อม โรงพยาบาลร้องกวาง
  * Backend: Google Apps Script (Web App API) + Google Sheet
- * Version: v0.12 (ทดลองใช้หน้างาน)
+ * Version: v0.13 (ทดลองใช้หน้างาน)
  *
  * ติดตั้ง: ดู README.md
  *  1) สร้าง Google Sheet ใหม่ → ส่วนขยาย → Apps Script → วางไฟล์นี้
@@ -9,7 +9,7 @@
  *  3) Deploy เป็น Web app: Execute as = Me, Who has access = Anyone
  */
 
-const VERSION = 'v0.12';
+const VERSION = 'v0.13';
 
 // ---------- โครงสร้างข้อมูล ----------
 const SHEETS = {

@@ -149,7 +149,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
 {
 // ====== ตั้งค่า: ใส่ URL ของ GAS Web App (ลงท้าย /exec) ======
 const API_URL = 'https://script.google.com/macros/s/AKfycbwSoOarqd_6tC0j7wqdwhel3s7TSF1lsbFhyjRKIZBjL_Y5FHX-Ri0E-KVkrA1xHgzS/exec';
-const VERSION = 'v0.12';
+const VERSION = 'v0.13';
 // ============================================================
 
 // หมวดตามใบแจ้งซ่อมกระดาษ (ค่าที่เก็บ = ชื่อปุ่ม ห้ามซ้ำกัน)
@@ -268,7 +268,7 @@ function ticketMd(t){const s=t.step,act=t.can.includes('act'),rcv=t.can.includes
  else if(act&&s===7)A=`<div class="grid2"><div><label class="f" for="actv" style="margin-top:0">ยอดจ่ายจริงตามใบเสร็จ (บาท)</label><input type="number" id="actv" value="${esc(t.total)}"></div><div><label class="f" for="paid" style="margin-top:0">วันที่จ่าย / ตรวจรับ</label><input type="date" id="paid" value="${new Date().toISOString().slice(0,10)}"></div></div><p class="mute">ระบบตัดงบจริงจากกิจกรรม${t.actCode?' '+esc(t.actCode):''} ตามเดือนของวันที่จ่าย</p><button class="btn big ok" id="a7">${esc(ADV[7])}</button>`;
  else if(act&&s>=3&&s<=8&&s!==7)A=`<button class="btn big ${s>=7?'ok':''}" data-adv="1">${esc(ADV[s])}</button>`;
  else if(rcv)A=`<div class="warn">ระบบยังเห็นใบนี้อยู่ที่ "${esc(t.stepName)}" ถ้ากระดาษมาถึงโต๊ะคุณแล้ว กดรับได้เลย</div><button class="btn big" data-adv="1">รับเรื่องที่โต๊ะนี้</button>`;
- const extra=[`<button class="btn ghost sm" id="prf">พิมพ์ใบแจ้งซ่อม</button>`];if(t.track==='B'&&s>=3)extra.push(`<button class="btn ghost sm" id="prt">พิมพ์รายงานขอ${esc(t.kind||'ซื้อ')}</button>`);
+ const extra=['supply','dir','sys'].includes(S.user.role)?[`<button class="btn ${s===3?'':'ghost '}sm" id="prf">พิมพ์ใบแจ้งซ่อม (เสนอหัวหน้าช่าง → พ่อบ้าน → ผอ.)</button>`]:[];if(t.track==='B'&&s>=3)extra.push(`<button class="btn ghost sm" id="prt">พิมพ์รายงานขอ${esc(t.kind||'ซื้อ')}</button>`);
  if(t.track==='B'&&s>=7&&['supply','dir','sys'].includes(S.user.role))extra.push(`<label class="btn ghost sm">แนบ PDF เอกสารที่เซ็นครบ<input type="file" id="pdf" accept="application/pdf" hidden></label>`);
  if(t.canCancel)extra.push(`<button class="btn ghost sm" id="tcan" style="color:var(--org);border-color:var(--org)">${S.user.role==='sec'?'ผอ. ไม่อนุมัติ':'ไม่อนุมัติ / ยกเลิกใบ'}</button>`);
  if(t.pdfUrl)extra.push(`<a class="btn ghost sm" href="${esc(t.pdfUrl)}" target="_blank" rel="noopener">เปิด PDF ที่แนบ</a>`);
@@ -364,7 +364,7 @@ function printForm(t){const H=esc(S.meta.hospital||''),G=(S.meta.sign||{}),d=x=>
  const cb=on=>`<span class="cb">${on?'✓':''}</span>`,dt=(v,w)=>`<span class="dt" style="min-width:${w||22}mm">${v||'&nbsp;'}</span>`;
  const o=(c,lab,sp)=>`<span class="op">${cb(cat===c)}${esc(lab||c)}${sp?' (ระบุ)'+(cat===c?' '+dt(spec,20):''):''}</span>`;
  const ln=v=>`<div class="ln">${v||'&nbsp;'}</div>`;
- const h1=h(1),h5=h(5),h6=h(6),rej=hs.find(x=>x.action==='reject'),tr=t.track,kind=t.kind;
+ const esg=n=>n?`<span class="dt" style="min-width:30mm;font-style:italic">${esc(n)}</span>`:'.........................',h1=h(1),h5=h(5),h6=h(6),ackAt=(h1&&h1.at)||t.closedAt,rej=hs.find(x=>x.action==='reject'),tr=t.track,kind=t.kind;
  const fix=tr==='B'?(t.items||[]).map(i=>esc(i.name)+' จำนวน '+i.qty):tr==='A'?['ซ่อมเสร็จแล้ว (ใช้อะไหล่สำรอง / ไม่ต้องใช้ของ)']:tr==='D'?['ซ่อมไม่คุ้ม เสนอจำหน่าย / ขอซื้อทดแทน']:[];
  const fl=[...fix];while(fl.length<3)fl.push('');
  const tres=String(t.techResult||'');
@@ -385,7 +385,7 @@ function printForm(t){const H=esc(S.meta.hospital||''),G=(S.meta.sign||{}),d=x=>
   <div>สถานที่ตั้ง ${dt(esc(t.area||t.room),45)}</div>
   <div class="u" style="font-weight:400">ลักษณะการชำรุด</div>
   ${ln(esc(t.what)+(t.urgent?' <b>(เร่งด่วน)</b>':''))}${ln(esc(t.detail))}${ln(t.tel?'โทร '+esc(t.tel):'')}
-  <div class="sg" style="margin-top:4mm"><div>ลงชื่อ ............................... ผู้แจ้งซ่อม</div><div>( ${dt(esc(t.reporter),40)} )</div><div>วันที่ ${dt(d(t.createdAt),30)}</div></div>
+  <div class="sg" style="margin-top:4mm"><div>ลงชื่อ ${esg(t.reporter)} ผู้แจ้งซ่อม</div><div style="font-size:9.5pt">(ลงชื่อผ่านระบบ RepairDesk)</div><div>( ${dt(esc(t.reporter),40)} )</div><div>วันที่ ${dt(d(t.createdAt),30)}</div></div>
  </td></tr></table>
  <div><span class="u">ส่วนที่ 2 บันทึกหน่วยซ่อมบำรุง</span></div>
  <table class="rt"><tr><td style="width:50%">
@@ -399,8 +399,8 @@ function printForm(t){const H=esc(S.meta.hospital||''),G=(S.meta.sign||{}),d=x=>
   ${fl.map(ln).join('')}${tr==='B'&&t.total?`<div style="text-align:right">รวมประมาณ ${Number(t.total).toLocaleString('th-TH')} บาท</div>`:''}
   <div class="sg" style="margin-top:3mm"><div>ลงชื่อ ......................... หัวหน้างานซ่อมบำรุง</div><div>( ${esc(G.techHead||'.........................................')} )</div><div>วันที่ ${dt('',30)}</div></div>
  </td></tr><tr><td>
-  <div>3. แจ้งผลการตรวจสอบ / การซ่อมแซม</div><div class="ind">${cb(0)}รับทราบผลการตรวจสอบ / การซ่อมแซมจากงานซ่อมบำรุง</div>
-  <div class="sg"><div>ลงชื่อ ............................ ผู้รับทราบ</div><div>( ${dt(esc(t.reporter),40)} )</div><div>วันที่ ${dt('',30)}</div></div>
+  <div>3. แจ้งผลการตรวจสอบ / การซ่อมแซม</div><div class="ind">${cb(!!ackAt)}รับทราบผลการตรวจสอบ / การซ่อมแซมจากงานซ่อมบำรุง</div>
+  <div class="sg"><div>ลงชื่อ ${ackAt?esg(t.reporter):'............................'} ผู้รับทราบ</div><div>( ${dt(esc(t.reporter),40)} )</div><div>วันที่ ${dt(d(ackAt),30)}</div>${ackAt?'<div style="font-size:9.5pt">(รับทราบผ่านระบบ RepairDesk)</div>':''}</div>
  </td></tr><tr><td>
   <div>4. เรียน &nbsp;ผู้อำนวยการ${H}</div>
   <div class="ind">${cb(tr==='A'||tr==='D')}เพื่อโปรดทราบ</div>
@@ -452,9 +452,8 @@ async function submit(){saveRep();const r=S.rep;let p;
  const d=await run(()=>api('submit',{...p,cat:r.cat,detail:r.det,urgent:r.urg,reporter:r.reporter,tel:r.tel,photo}));if(!d)return;
  store.set('rd_name',r.reporter);store.set('rd_tel',r.tel);store.set('rd_unit',p.unit);S.unit=p.unit;
  S.rep={mode:r.mode,pick:null,cat:'',unit:p.unit,reporter:r.reporter,tel:r.tel};
- openMd(`<h2 style="margin-top:0">ส่งแจ้งซ่อมแล้ว</h2><p style="font-size:30px;font-weight:700;color:var(--blue);margin:6px 0">${esc(d.id)}</p><p>ช่างเห็นงานนี้แล้ว ติดตามได้ที่เมนู <b>งานของหน่วยงาน</b></p><div class="grid2"><button class="btn ghost" id="prS">พิมพ์ใบแจ้งซ่อม</button><button class="btn" id="okS">ตกลง</button></div>`);
- const pt={...p,id:d.id,createdAt:new Date().toISOString(),cat:r.cat,detail:r.det,urgent:r.urg,reporter:r.reporter,tel:r.tel,history:[],items:[]};
- $('mc').onclick=e=>{if(e.target.id==='prS')printForm(pt);if(e.target.id==='okS'){closeMd();go('unit')}}}
+ openMd(`<h2 style="margin-top:0">ส่งแจ้งซ่อมแล้ว</h2><p style="font-size:30px;font-weight:700;color:var(--blue);margin:6px 0">${esc(d.id)}</p><p>ช่างเห็นงานนี้แล้ว ติดตามได้ที่เมนู <b>งานของหน่วยงาน</b></p><button class="btn big" id="okS">ตกลง</button>`);
+ $('mc').onclick=e=>{if(e.target.id==='okS'){closeMd();go('unit')}}}
 R.unit=async()=>{const units=S.meta.units;
  main(`<h1>งานของหน่วยงาน</h1><p class="sub">ดูว่าแต่ละใบอยู่ที่ใคร ค้างกี่วัน ไม่ต้องโทรถาม</p><select id="us" style="max-width:340px;margin-bottom:14px"><option value="">เลือกหน่วยงาน</option>${uOpts(S.unit)}</select><div class="gap" id="ul"></div>`);
  if(!S.unit)return;swr('unit:'+S.unit,'unitList',{unit:S.unit},l=>{l.sort((a,b)=>a.done-b.done);S._ul=l;drawUnit()})};
