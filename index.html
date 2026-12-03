@@ -149,7 +149,7 @@ td.r,th.r{text-align:right;white-space:nowrap}
 {
 // ====== ตั้งค่า: ใส่ URL ของ GAS Web App (ลงท้าย /exec) ======
 const API_URL = 'https://script.google.com/macros/s/AKfycbwSoOarqd_6tC0j7wqdwhel3s7TSF1lsbFhyjRKIZBjL_Y5FHX-Ri0E-KVkrA1xHgzS/exec';
-const VERSION = 'v0.13';
+const VERSION = 'v0.14';
 // ============================================================
 
 // หมวดตามใบแจ้งซ่อมกระดาษ (ค่าที่เก็บ = ชื่อปุ่ม ห้ามซ้ำกัน)
@@ -159,9 +159,9 @@ const CATG=[{g:'1. งานอาคารสถานที่ / สิ่ง�
  {g:'4. ระบบกำจัดของเสีย',r:[['การกำจัดขยะ',['ถังขยะ','โรงเก็บขยะ','รถเข็นขยะ']],['ระบบบำบัดน้ำเสีย',['ปั๊มน้ำ','เครื่องสูบน้ำ','บำบัดน้ำเสีย อื่น ๆ']]]}];
 // หมวดเดิม (ก่อน v0.12) → ช่องบนใบแจ้งซ่อม
 const OLDCAT={'ไฟฟ้า':'ไฟฟ้า อื่น ๆ','ประปา / น้ำรั่ว':'ประปา อื่น ๆ','แอร์ / พัดลม':'เครื่องปรับอากาศ','โต๊ะ / เก้าอี้ / เตียง':'ครุภัณฑ์ทั่วไป','อุปกรณ์สำนักงาน':'ครุภัณฑ์ทั่วไป','อื่น ๆ':'อาคาร อื่น ๆ'};
-const ADV={2:'',3:'พิมพ์และลงนามแล้ว ส่งหัวหน้างาน',4:'หัวหน้างานลงนามแล้ว ส่งพ่อบ้าน',5:'พ่อบ้านลงนามแล้ว ส่ง ผอ.',6:'ผอ. อนุมัติแล้ว ส่งพัสดุจัดซื้อ',7:'ได้ของ/ตรวจรับแล้ว ส่งช่าง',8:'ซ่อมเสร็จ แจ้งหน่วยงาน'};
+const ADV={2:'',3:'พิมพ์ใบแจ้งซ่อมแล้ว ส่งหัวหน้าช่าง',4:'หัวหน้าช่างลงนามแล้ว ส่งพ่อบ้าน',5:'พ่อบ้านลงนามแล้ว ส่ง ผอ.',6:'ผอ. อนุมัติแล้ว ส่งพัสดุจัดซื้อ',7:'ได้ของ/ตรวจรับแล้ว ส่งช่าง',8:'ซ่อมเสร็จ แจ้งหน่วยงาน'};
 const PAGES={report:'แจ้งซ่อม',unit:'งานของหน่วยงาน',queue:'งานของฉัน',docs:'สแกนเอกสาร',stock:'อะไหล่สำรอง',dash:'Dashboard ผู้บริหาร',budget:'ยืนยันยอดรายเดือน',admin:'ตั้งค่าระบบ',qr:'พิมพ์ QR'};
-const ACCESS={queue:'*',docs:'*',stock:['tech','supply','dir','sys'],dash:['admin','asec','sec','plan','dir','sys'],budget:['plan','admin','asec','sec','dir','sys'],qr:['dir','sys'],admin:['dir','sys']};
+const ACCESS={queue:'*',docs:'*',stock:['tech','techhead','supply','dir','sys'],dash:['admin','asec','sec','plan','dir','sys'],budget:['plan','admin','asec','sec','dir','sys'],qr:['dir','sys'],admin:['dir','sys']};
 
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -220,7 +220,7 @@ function closeMd(){$('ov').classList.remove('on')}
 
 // ---------- ล็อกอิน ----------
 function loginMd(after){const em=store.get('rd_email')||'';
- openMd(`<h2 style="margin-top:0">เข้าสู่ระบบ</h2><div id="lstep"></div><p class="note">สำหรับช่าง พัสดุ หัวหน้างาน พ่อบ้าน เลขา และผู้บริหาร · ใช้ Gmail ที่แจ้งผู้ดูแลระบบไว้ · เครื่องนี้จะจำไว้ 30 วัน</p>`);
+ openMd(`<h2 style="margin-top:0">เข้าสู่ระบบ</h2><div id="lstep"></div><p class="note">สำหรับช่าง หัวหน้าช่าง พัสดุ หัวหน้างาน พ่อบ้าน เลขา และผู้บริหาร · ใช้ Gmail ที่แจ้งผู้ดูแลระบบไว้ · เครื่องนี้จะจำไว้ 30 วัน</p>`);
  const step1=()=>{$('lstep').innerHTML=`<label class="f" for="le">Gmail ของคุณ</label><input type="text" id="le" inputmode="email" autocomplete="email" autocapitalize="none" placeholder="name@gmail.com" value="${esc(em)}">
   <label class="chk" style="background:var(--blueS)"><input type="checkbox" id="lrem" ${store.get('rd_email_rem')==='0'?'':'checked'}><span>จำอีเมลนี้ไว้ในเครื่องนี้ (ครั้งหน้าไม่ต้องพิมพ์)</span></label>
   <div style="margin-top:16px"><button class="btn big" id="lsend">ส่งรหัส OTP ไปที่อีเมล</button></div>`;setTimeout(()=>$('le')&&$('le').focus(),50)};
@@ -268,7 +268,7 @@ function ticketMd(t){const s=t.step,act=t.can.includes('act'),rcv=t.can.includes
  else if(act&&s===7)A=`<div class="grid2"><div><label class="f" for="actv" style="margin-top:0">ยอดจ่ายจริงตามใบเสร็จ (บาท)</label><input type="number" id="actv" value="${esc(t.total)}"></div><div><label class="f" for="paid" style="margin-top:0">วันที่จ่าย / ตรวจรับ</label><input type="date" id="paid" value="${new Date().toISOString().slice(0,10)}"></div></div><p class="mute">ระบบตัดงบจริงจากกิจกรรม${t.actCode?' '+esc(t.actCode):''} ตามเดือนของวันที่จ่าย</p><button class="btn big ok" id="a7">${esc(ADV[7])}</button>`;
  else if(act&&s>=3&&s<=8&&s!==7)A=`<button class="btn big ${s>=7?'ok':''}" data-adv="1">${esc(ADV[s])}</button>`;
  else if(rcv)A=`<div class="warn">ระบบยังเห็นใบนี้อยู่ที่ "${esc(t.stepName)}" ถ้ากระดาษมาถึงโต๊ะคุณแล้ว กดรับได้เลย</div><button class="btn big" data-adv="1">รับเรื่องที่โต๊ะนี้</button>`;
- const extra=['supply','dir','sys'].includes(S.user.role)?[`<button class="btn ${s===3?'':'ghost '}sm" id="prf">พิมพ์ใบแจ้งซ่อม (เสนอหัวหน้าช่าง → พ่อบ้าน → ผอ.)</button>`]:[];if(t.track==='B'&&s>=3)extra.push(`<button class="btn ghost sm" id="prt">พิมพ์รายงานขอ${esc(t.kind||'ซื้อ')}</button>`);
+ const extra=['supply','dir','sys'].includes(S.user.role)?[`<button class="btn ${s===3?'':'ghost '}sm" id="prf">พิมพ์ใบแจ้งซ่อม (หัวหน้าช่าง → พ่อบ้าน → ผอ.)</button>`]:[];if(t.track==='B'&&s>=3)extra.push(`<button class="btn ghost sm" id="prt">พิมพ์รายงานขอ${esc(t.kind||'ซื้อ')}</button>`);
  if(t.track==='B'&&s>=7&&['supply','dir','sys'].includes(S.user.role))extra.push(`<label class="btn ghost sm">แนบ PDF เอกสารที่เซ็นครบ<input type="file" id="pdf" accept="application/pdf" hidden></label>`);
  if(t.canCancel)extra.push(`<button class="btn ghost sm" id="tcan" style="color:var(--org);border-color:var(--org)">${S.user.role==='sec'?'ผอ. ไม่อนุมัติ':'ไม่อนุมัติ / ยกเลิกใบ'}</button>`);
  if(t.pdfUrl)extra.push(`<a class="btn ghost sm" href="${esc(t.pdfUrl)}" target="_blank" rel="noopener">เปิด PDF ที่แนบ</a>`);
