@@ -1,7 +1,7 @@
 /**
  * RepairDesk — ระบบแจ้งซ่อม โรงพยาบาลร้องกวาง
  * Backend: Google Apps Script (Web App API) + Google Sheet
- * Version: v0.11 (ทดลองใช้หน้างาน)
+ * Version: v0.12 (ทดลองใช้หน้างาน)
  *
  * ติดตั้ง: ดู README.md
  *  1) สร้าง Google Sheet ใหม่ → ส่วนขยาย → Apps Script → วางไฟล์นี้
@@ -9,7 +9,7 @@
  *  3) Deploy เป็น Web app: Execute as = Me, Who has access = Anyone
  */
 
-const VERSION = 'v0.11';
+const VERSION = 'v0.12';
 
 // ---------- โครงสร้างข้อมูล ----------
 const SHEETS = {
@@ -46,6 +46,20 @@ const STEPS = {
 const STEP_ROLE = { 1: ['tech'], 2: ['plan'], 3: ['supply'], 4: ['head'], 5: ['admin', 'asec'], 6: ['sec'], 7: ['supply'], 8: ['tech'] };
 const DOC_STEPS = [3, 4, 5, 6, 7];            // ขั้นที่กระดาษเดิน — โต๊ะถัดไปสแกนรับแทนได้
 const DEFAULT_SLA = { 1: 1, 2: 2, 3: 2, 4: 1, 5: 1, 6: 1, 7: 7, 8: 3 };
+// ชื่อผู้ลงนามบนใบแจ้งซ่อม (แก้ได้ที่ ตั้งค่าระบบ → ตั้งค่า)
+const CFG_SIGN = [
+  ['sign_techHead', 'นายอดิศร รัตนวรพันธุ์', 'ใบแจ้งซ่อม: ชื่อหัวหน้างานซ่อมบำรุง'],
+  ['sign_adminHead', 'นายวิชาสรณ์ ปันนิตามัย', 'ใบแจ้งซ่อม: ชื่อหัวหน้าฝ่ายบริหารงานทั่วไป'],
+  ['sign_director', 'นางสาวพิมพ์ชนก สุนทร', 'ใบแจ้งซ่อม: ชื่อผู้อำนวยการ'],
+  ['sign_directorTitle', 'ผู้อำนวยการโรงพยาบาลร้องกวาง', 'ใบแจ้งซ่อม: ตำแหน่งใต้ชื่อผู้อำนวยการ']
+];
+function ensureCfg_() {
+  const have = rows_('Config').map(r => r.key), add = CFG_SIGN.filter(r => !have.includes(r[0]));
+  if (!add.length) return;
+  const sh = sheet_('Config');
+  sh.getRange(sh.getLastRow() + 1, 1, add.length, 3).setValues(add);
+  invalidate_('Config');
+}
 const ROLE_NAME = { tech: 'ช่าง', plan: 'งานยุทธศาสตร์', supply: 'งานพัสดุ', head: 'หัวหน้างาน',
                     admin: 'พ่อบ้าน (หัวหน้าบริหาร)', asec: 'เลขาพ่อบ้าน', sec: 'เลขา ผอ.', dir: 'ผอ.', sys: 'ผู้ดูแลระบบ' };
 
@@ -101,6 +115,7 @@ function setup() {
   if (users.getLastRow() === 1) {
     users.appendRow([myEmail_(), 'ผู้ดูแลระบบ', 'sys', '', 'TRUE', '']);
   }
+  ensureCfg_();
   installTrigger_();
   try { syncPlan(); } catch (e) { Logger.log('ยังซิงก์แผนไม่ได้: ' + e.message); }
   SpreadsheetApp.getUi && safeAlert_('ติดตั้งเสร็จ\nผู้ดูแลระบบ: ' + myEmail_() + '\nเข้าสู่ระบบด้วย Gmail นี้ แล้วรับรหัส OTP ทางอีเมล');
@@ -174,7 +189,8 @@ const PUBLIC = {
     areas: rows_('Rooms').filter(r => r.room).map(r => ({ unit: unitName_(r.unit), area: String(r.room).trim(), code: r.code })),
     unitInfo: rows_('Units').filter(r => r.unit).map(r => ({ code: String(r.code || ''), unit: r.unit })),
     fy: fyOf_(new Date()), planFY: Number(cfg_('planFY')) || 0, fyMonths: FY_MONTHS,
-    steps: STEPS, stepRole: STEP_ROLE, docSteps: DOC_STEPS, sla: sla_(), roleName: ROLE_NAME
+    steps: STEPS, stepRole: STEP_ROLE, docSteps: DOC_STEPS, sla: sla_(), roleName: ROLE_NAME,
+    sign: CFG_SIGN.reduce((o, r) => { o[r[0].slice(5)] = cfg_(r[0]) || r[1]; return o; }, {})
   }),
   lookup: (req) => {
     const code = String(req.code || '').trim();
@@ -698,6 +714,7 @@ function adminTable_(sheet) {
   return { sh, head, rows: v.map((r, i) => ({ r, i: i + 2 })).filter(x => x.r.some(c => c !== '')) };
 }
 function adminList_(sheet) {
+  if (sheet === 'Config') ensureCfg_();
   const d = adminDef_(sheet), t = adminTable_(sheet), ki = t.head.indexOf(d.key);
   const rows = t.rows.filter(x => !(d.hide || []).includes(String(x.r[ki])))
     .map(x => { const o = {}; t.head.forEach((h, j) => { if (!/Hash$|^salt$/.test(h)) o[h] = x.r[j] instanceof Date ? x.r[j].toISOString() : x.r[j]; }); return o; });
